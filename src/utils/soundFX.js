@@ -459,6 +459,109 @@ class SoundFX {
       osc.stop(t + 0.47);
     });
   }
+
+  // 終極必殺技 LIMIT BREAK 爆發音效（重低音衝擊＋雷射掃頻＋動漫英雄和弦）
+  playLimitBreak() {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Massive sub-bass drop
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(200, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.65);
+    sg.gain.setValueAtTime(0.35, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+    sub.connect(sg);
+    sg.connect(this.ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.75);
+
+    // 2. Cyber laser sweep
+    const sweep = this.ctx.createOscillator();
+    const swFilter = this.ctx.createBiquadFilter();
+    const swGain = this.ctx.createGain();
+    sweep.type = 'sawtooth';
+    swFilter.type = 'bandpass';
+    swFilter.frequency.setValueAtTime(300, now);
+    swFilter.frequency.exponentialRampToValueAtTime(5200, now + 0.45);
+    sweep.frequency.setValueAtTime(220, now);
+    sweep.frequency.exponentialRampToValueAtTime(1760, now + 0.45);
+    swGain.gain.setValueAtTime(0.16, now);
+    swGain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+    sweep.connect(swFilter);
+    swFilter.connect(swGain);
+    swGain.connect(this.ctx.destination);
+    sweep.start(now);
+    sweep.stop(now + 0.55);
+
+    // 3. Heroic anime synth chord burst
+    [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((freq, i) => {
+      const t = now + 0.12 + i * 0.04;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.15, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 1.0);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 1.05);
+    });
+  }
+
+  // 空投寶箱敲擊裂開音
+  playBoxHit(step = 1) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    const freq = 260 + step * 160;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.6, now + 0.1);
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+    this.playShatter();
+  }
+
+  // 空投寶箱爆開慶祝音
+  playBoxOpen(isJackpot = false) {
+    if (!this._ready()) return;
+    this.playRareChime(isJackpot);
+    setTimeout(() => this.playCoinBurst(isJackpot ? 9 : 5), 140);
+  }
+
+  // 60 秒極限連斬倒數提示音（最後 10 秒）
+  playBlitzTick(urgent = false) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(urgent ? 980 : 720, now);
+    g.gain.setValueAtTime(0.07, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  // 手機微震動觸感回饋（不支援的環境靜默略過）
+  haptic(pattern = 15) {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch { /* ignore unsupported haptic */ }
+  }
 }
 
 export const sfx = new SoundFX();

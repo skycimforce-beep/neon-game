@@ -84,9 +84,9 @@ export const RubyText = ({ text, showRuby = false }) => {
 
     if (showRuby) {
       nodes.push(
-        <ruby key={keyIdx++} className="mx-[2px]">
+        <ruby key={keyIdx++} className="mx-[1px]">
           {base}
-          <rt className="text-[0.65em] text-cyan-300 font-bold -translate-y-1 tracking-widest select-none">{rt}</rt>
+          <rt className="text-[0.65em] text-cyan-300 font-bold -translate-y-1 tracking-normal sm:tracking-wide select-none">{rt}</rt>
         </ruby>
       );
     } else {

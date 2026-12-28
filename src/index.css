@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  html, body {
+    overflow-x: hidden;
+    overscroll-behavior: none;
+  }
   body {
     font-family: "Noto Sans JP", "Noto Sans TC", system-ui, -apple-system, sans-serif;
     background-color: #030712;

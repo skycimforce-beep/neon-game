@@ -26,7 +26,8 @@ export const CyberMonster = ({
   isKilled = false,
   isHealed = false,
   damageNumbers = [],
-  vfxOverlay = null
+  vfxOverlay = null,
+  compact = false
 }) => {
   const baseMeta = MONSTER_LABELS[type] || MONSTER_LABELS.vocab;
   const meta = isGolden
@@ -51,7 +52,7 @@ export const CyberMonster = ({
     <div className="relative flex flex-col items-center justify-center w-full max-w-[270px] mx-auto select-none">
       {/* Enemy Nameplate & HP Bar */}
       <div
-        className={`w-full mb-1.5 px-2.5 py-1.5 rounded-lg backdrop-blur-sm z-10 shadow-md border transition-colors ${
+        className={`w-full ${compact ? 'mb-1 px-2 py-1' : 'mb-1.5 px-2.5 py-1.5'} rounded-lg backdrop-blur-sm z-10 shadow-md border transition-colors ${
           isGolden
             ? 'bg-amber-950/85 border-amber-400/80 shadow-[0_0_16px_rgba(251,191,36,0.4)]'
             : isNemesis
@@ -79,12 +80,12 @@ export const CyberMonster = ({
       </div>
 
       {/* Monster Stage */}
-      <div className="relative flex items-center justify-center w-40 h-32">
+      <div className={`relative flex items-center justify-center ${compact ? 'w-32 h-20' : 'w-40 h-32'}`}>
         {vfxOverlay}
 
         {/* Ambient radial aura */}
         <div
-          className={`absolute w-32 h-32 rounded-full blur-xl transition-all duration-200 pointer-events-none ${
+          className={`absolute ${compact ? 'w-24 h-24' : 'w-32 h-32'} rounded-full blur-xl transition-all duration-200 pointer-events-none ${
             isHit ? 'scale-150 opacity-100' : (isGolden || isFever ? 'scale-125 opacity-80 animate-pulse' : 'opacity-55')
           }`}
           style={{ background: `radial-gradient(circle, ${meta.glow} 0%, transparent 70%)` }}
@@ -97,7 +98,7 @@ export const CyberMonster = ({
         >
           <svg
             viewBox="0 0 140 140"
-            className={`w-28 h-28 overflow-visible ${
+            className={`${compact ? 'w-20 h-20' : 'w-28 h-28'} overflow-visible ${
               isGolden
                 ? 'drop-shadow-[0_0_22px_rgba(251,191,36,0.85)]'
                 : 'drop-shadow-[0_0_16px_rgba(6,182,212,0.4)]'
@@ -226,7 +227,7 @@ export const CyberMonster = ({
               className={`absolute inset-0 flex items-center justify-center pointer-events-none`}
             >
               <div
-                className={`w-14 h-14 rounded-2xl border-2 flex items-center justify-center text-3xl backdrop-blur-sm ${skinRingClass} ${
+                className={`${compact ? 'w-10 h-10 text-xl' : 'w-14 h-14 text-3xl'} rounded-2xl border-2 flex items-center justify-center backdrop-blur-sm ${skinRingClass} ${
                   equippedSkin?.rarity === 'UR' || equippedSkin?.rarity === 'SSR' ? 'holo-foil' : ''
                 }`}
               >

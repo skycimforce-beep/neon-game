@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { sfx } from './utils/soundFX';
+import { bgm } from './utils/bgmEngine';
 import { tts } from './utils/tts';
 import { toHiragana, stripRuby } from './utils/ruby';
 import { buildVocabReadingOptions } from './utils/vocabDistractors';
@@ -15,8 +16,13 @@ import { BottomNav } from './components/BottomNav';
 import { BattleVFXCanvas } from './components/BattleVFXCanvas';
 import { WaveProtocolModal } from './components/WaveProtocolModal';
 import { ArcadeBanner } from './components/ArcadeBanner';
+import { LimitBreakOverlay } from './components/LimitBreakOverlay';
+import { LootBoxModal } from './components/LootBoxModal';
+import { ShopBannerHero } from './components/ShopBannerHero';
+import { TiltCard } from './components/TiltCard';
 import { pickWaveProtocols, SET_THEMES } from './data/protocols';
 import { HIDDEN_ACHIEVEMENTS, evaluateRunAchievements } from './data/achievements';
+import { DAILY_BOUNTY_DEFS, normalizeDailyBounties, rollVictoryLootBox } from './data/dailyBounties';
 import {
   DIFFICULTY_TIERS,
   getQuestionTier,
@@ -26,7 +32,7 @@ import {
   analyzeReadingPassage,
   computeSkillProfile
 } from './utils/learningProgress';
-import { Terminal, Shield, Zap, BookOpen, AlertTriangle, Play, ShoppingCart, Trophy, Coins, Gift, Clock, Heart, FastForward, Pause, RotateCcw, XOctagon, PlayCircle, FileText, Database, CalendarCheck, Settings, History, Plus, Trash2, Hexagon, Sparkles, Star, Info, Backpack, CheckCircle2, Lock, Search, Target, X, Flame, Award, Volume2, VolumeX, Layers, Brain, Eye, Swords, Mail, Smartphone, LogOut, SlidersHorizontal, Cpu } from 'lucide-react';
+import { Terminal, Shield, Zap, BookOpen, AlertTriangle, Play, ShoppingCart, Trophy, Coins, Gift, Clock, Heart, FastForward, Pause, RotateCcw, XOctagon, PlayCircle, FileText, Database, CalendarCheck, Settings, History, Plus, Trash2, Hexagon, Sparkles, Star, Info, Backpack, CheckCircle2, Lock, Search, Target, X, Flame, Award, Volume2, VolumeX, Layers, Brain, Eye, Swords, Mail, Smartphone, LogOut, SlidersHorizontal, Cpu, Music, Ticket } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
@@ -63,6 +69,7 @@ const VALID_ENEMY_IDS = new Set([...VOCAB_IDS, ...SORT_IDS, ...TYPE_IDS, ...MCQ_
 
 const PRACTICE_MODES = [
   { id: 'mixed', label: '綜合闖關', desc: '全題型 3 波挑戰' },
+  { id: 'blitz', label: '⚡ 60秒連斬', desc: '答對加秒極限競速' },
   { id: 'vocab', label: '單字特訓', desc: '讀音＋詞義辨析' },
   { id: 'sort', label: '文法重組', desc: '句子結構排序' },
   { id: 'type', label: '動詞變化', desc: '活用形詠唱輸入' },
@@ -77,6 +84,8 @@ const createDefaultPlayerData = () => ({
   inventory: [], equipped: { vfx: 'default', skin: 'default', chip: null },
   pityCount: 0,
   dataCores: 0,
+  gachaTickets: 0,
+  dailyBounties: null,
   claimedMilestones: [],
   bestAvgSpeed: 0,
   lastAvgSpeed: 0,
@@ -116,6 +125,14 @@ export default function App() {
   const [screen, setScreen] = useState(() => (loadSavedAccount() ? 'menu' : 'login'));
   const [isLoading, setIsLoading] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [bgmEnabled, setBgmEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem('neon_game_bgm_enabled');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [practiceMode, setPracticeMode] = useState('mixed');
   const [difficultyTier, setDifficultyTier] = useState('all');
   const [relaxedMode, setRelaxedMode] = useState(false);
@@ -215,6 +232,18 @@ export default function App() {
   const [eliminatedOptions, setEliminatedOptions] = useState([]);
   const [scanHintRevealed, setScanHintRevealed] = useState(false);
 
+  // Limit Break Ultimate Skill
+  const [limitGauge, setLimitGauge] = useState(0);
+  const [limitBuffTurns, setLimitBuffTurns] = useState(0);
+  const [limitCutIn, setLimitCutIn] = useState(null);
+  const limitTimerRef = useRef(null);
+
+  // Victory Cyber Loot Box + Daily Bounties + 60s Blitz Mode
+  const [pendingLootBox, setPendingLootBox] = useState(null);
+  const pendingBattleReportRef = useRef(null);
+  const [blitzTimeLeft, setBlitzTimeLeft] = useState(60);
+  const [showBounties, setShowBounties] = useState(false);
+
   const clearAnswerTimer = () => {
     if (answerTimerRef.current) {
       clearTimeout(answerTimerRef.current);
@@ -230,8 +259,10 @@ export default function App() {
   useEffect(() => () => {
     clearAnswerTimer();
     clearGachaTimers();
+    bgm.stop();
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    if (limitTimerRef.current) clearTimeout(limitTimerRef.current);
   }, []);
 
   const [shopTab, setShopTab] = useState('gacha');
@@ -260,6 +291,107 @@ export default function App() {
   const [flashCutIn, setFlashCutIn] = useState(null);
   const [impactFlash, setImpactFlash] = useState(null);
   const [arcadeBanner, setArcadeBanner] = useState(null);
+
+  const toggleBgm = () => {
+    setBgmEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('neon_game_bgm_enabled', String(next));
+      } catch { /* ignore storage errors */ }
+      bgm.setEnabled(next);
+      if (next && screen !== 'login') {
+        const mode = screen === 'battle'
+          ? (combo >= 5 || waveState.currentWave === 3 || waveState.mode === 'blitz' ? 'fever' : 'battle')
+          : 'menu';
+        bgm.start(mode);
+      }
+      return next;
+    });
+  };
+
+  // Sync dynamic BGM mode & unlock on first user interaction
+  useEffect(() => {
+    bgm.enabled = bgmEnabled;
+    if (!bgmEnabled || screen === 'login') {
+      bgm.stop();
+      return;
+    }
+    const desiredMode = screen === 'battle'
+      ? (combo >= 5 || waveState.currentWave === 3 || waveState.mode === 'blitz' ? 'fever' : 'battle')
+      : 'menu';
+    bgm.setMode(desiredMode);
+    if (bgm.isPlaying) return;
+
+    const unlock = () => {
+      if (bgm.enabled) bgm.start(desiredMode);
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [bgmEnabled, screen, combo, waveState.currentWave, waveState.mode]);
+
+  // Battle scroll-guard refs & question-change scroll reset (anti-misclick on touch scroll)
+  const battleScrollRef = useRef(null);
+  const battleTouchStartRef = useRef({ x: 0, y: 0 });
+  const battleTouchMovedRef = useRef(false);
+  const battleLastScrollAtRef = useRef(0);
+  const isProgrammaticBattleScrollRef = useRef(false);
+  const battleTouchResetTimerRef = useRef(null);
+
+  const isBattleScrollGuarded = () =>
+    battleTouchMovedRef.current || (performance.now() - battleLastScrollAtRef.current < 260);
+
+  const handleBattleTouchStart = (e) => {
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    if (battleTouchResetTimerRef.current) {
+      clearTimeout(battleTouchResetTimerRef.current);
+      battleTouchResetTimerRef.current = null;
+    }
+    battleTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    battleTouchMovedRef.current = false;
+  };
+
+  const handleBattleTouchMove = (e) => {
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    const dx = Math.abs(touch.clientX - battleTouchStartRef.current.x);
+    const dy = Math.abs(touch.clientY - battleTouchStartRef.current.y);
+    if (dx > 8 || dy > 8) {
+      battleTouchMovedRef.current = true;
+      battleLastScrollAtRef.current = performance.now();
+    }
+  };
+
+  const handleBattleTouchEnd = () => {
+    if (battleTouchMovedRef.current) {
+      battleLastScrollAtRef.current = performance.now();
+      if (battleTouchResetTimerRef.current) clearTimeout(battleTouchResetTimerRef.current);
+      battleTouchResetTimerRef.current = setTimeout(() => {
+        battleTouchResetTimerRef.current = null;
+        battleTouchMovedRef.current = false;
+      }, 80);
+    }
+  };
+
+  const handleBattleScroll = () => {
+    if (isProgrammaticBattleScrollRef.current) return;
+    battleLastScrollAtRef.current = performance.now();
+  };
+
+  useEffect(() => {
+    if (screen !== 'battle' || !battleScrollRef.current) return;
+    isProgrammaticBattleScrollRef.current = true;
+    battleScrollRef.current.scrollTop = 0;
+    battleScrollRef.current.scrollLeft = 0;
+    const rafId = requestAnimationFrame(() => {
+      isProgrammaticBattleScrollRef.current = false;
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [screen, combatUI.data?.id, combatUI.readingStep]);
 
   const showToast = (message, type = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -512,6 +644,10 @@ export default function App() {
         }
         return showToast("目前沒有可複習的錯題！", "info");
       }
+    } else if (targetMode === 'blitz') {
+      const blitzVocab = getUnmastered(VOCAB_DATA, 24).map(q => ({ wave: 1, type: 'vocab', data: q }));
+      const blitzMcq = getUnmastered(GRAMMAR_MCQ_DATA, 12).map(q => ({ wave: 1, type: 'mcq', data: q }));
+      fullQueue = shuffle([...blitzVocab, ...blitzMcq]);
     } else if (targetMode === 'vocab') {
       fullQueue = getUnmastered(VOCAB_DATA, 6).map((q, idx) => ({ wave: idx < 2 ? 1 : (idx < 4 ? 2 : 3), type: 'vocab', data: q }));
     } else if (targetMode === 'sort') {
@@ -554,11 +690,17 @@ export default function App() {
       prevRankTitle: startRankTitle
     };
     setBattleReport(null);
+    setPendingLootBox(null);
+    pendingBattleReportRef.current = null;
     setActiveProtocols([]);
     activeProtocolsRef.current = [];
     setWaveProtocolChoices(null);
     pendingWaveTransitionRef.current = null;
     setScanCharges(0);
+    setLimitGauge(0);
+    setLimitBuffTurns(0);
+    setLimitCutIn(null);
+    setBlitzTimeLeft(60);
     setLastAnswerInfo(null);
     setArcadeBanner(null);
 
@@ -581,6 +723,15 @@ export default function App() {
     setIsPaused(false);
     loadEncounter(fullQueue[0], { isFirstEncounter: true });
     setScreen('battle');
+    if (targetMode === 'blitz') {
+      sfx.playFeverStart();
+      triggerArcadeBanner({
+        kind: 'fever',
+        code: 'TIME ATTACK // 60s BLITZ',
+        title: '⚡ 60 秒極限連斬開始！',
+        subtitle: '答對 +2 秒・連擊無上限・衝刺最高賞金！'
+      }, 1300);
+    }
   };
 
   useEffect(() => {
@@ -598,6 +749,8 @@ export default function App() {
           lastLoginDate: localData.lastLoginDate || '',
           mastery: localData.mastery || {},
           claimedMilestones: localData.claimedMilestones || [],
+          gachaTickets: localData.gachaTickets || 0,
+          dailyBounties: localData.dailyBounties || null,
           bestAvgSpeed: localData.bestAvgSpeed || 0,
           lastAvgSpeed: localData.lastAvgSpeed || 0,
           nemesisSlainCount: localData.nemesisSlainCount || 0,
@@ -643,6 +796,8 @@ export default function App() {
             lastLoginDate: base.lastLoginDate || '',
             mastery: mergedMastery,
             claimedMilestones: mergedClaimed,
+            gachaTickets: base.gachaTickets || 0,
+            dailyBounties: base.dailyBounties || null,
             bestAvgSpeed: base.bestAvgSpeed || 0,
             lastAvgSpeed: base.lastAvgSpeed || 0,
             nemesisSlainCount: Math.max(data.nemesisSlainCount || 0, currentLocal.nemesisSlainCount || 0),
@@ -818,9 +973,294 @@ export default function App() {
     setScreen('login');
   };
 
+  const finishRun = (finalHp, enteredOverload = false, isBlitzEnd = false) => {
+    clearAnswerTimer();
+    const isBlitz = waveState.mode === 'blitz' || isBlitzEnd;
+    const stats = runStatsRef.current;
+    const baseGold = isBlitz
+      ? Math.max(80, stats.correctCount * 22 + stats.maxCombo * 8)
+      : (waveState.mode === 'mixed' ? 500 : (waveState.mode === 'reading' ? 300 : 250));
+    let earnedGold = baseGold;
+    if (equippedSkin?.id === 'skin_sakura') earnedGold = Math.floor(earnedGold * 1.2);
+    else if (equippedSkin?.id === 'skin_r1') earnedGold = Math.floor(earnedGold * 1.1);
+    if (equippedSkin?.id === 'skin_r_conbini') earnedGold += 60;
+    if (equippedSkin?.id === 'skin_ur1') earnedGold += 100;
+    if (activeSetBonus?.key === 'sakura') earnedGold = Math.floor(earnedGold * 1.4);
+    if (activeSetBonus?.key === 'mythic') earnedGold = Math.floor(earnedGold * 1.5);
+    if (activeSetBonus?.key === 'shachiku') earnedGold += 120;
+    if (activeSetBonus?.key === 'chuuni') earnedGold += 100;
+    if (equippedVFX?.id === 'vfx_ur1') earnedGold += 150;
+    if (activeProtocolsRef.current.includes('devils_pact')) earnedGold = Math.floor(earnedGold * 1.5);
+    if (enteredOverload) earnedGold = Math.floor(earnedGold * 0.5);
+
+    const latest = playerDataRef.current;
+    const avgSpeed = stats.responseTimes.length > 0
+      ? stats.responseTimes.reduce((s, v) => s + v, 0) / stats.responseTimes.length
+      : 0;
+    const prevBest = latest.bestAvgSpeed || 0;
+    const isNewBestSpeed = avgSpeed > 0 && (prevBest === 0 || avgSpeed < prevBest);
+    const nextBestSpeed = isNewBestSpeed ? avgSpeed : prevBest;
+
+    // Evaluate hidden surprise achievements!
+    const newAchievements = evaluateRunAchievements({
+      existingIds: latest.achievements || [],
+      maxFlashStreak: stats.maxFlashStreak,
+      maxCombo: stats.maxCombo,
+      finalHp,
+      isOverload: enteredOverload,
+      correctCount: stats.correctCount,
+      totalAnswered: stats.totalAnswered,
+      damageTakenTotal: stats.damageTakenTotal,
+      goldenSlain: stats.goldenSlain,
+      nemesisSlainCount: stats.nemesisSlain.length,
+      usedDevilsPact: activeProtocolsRef.current.includes('devils_pact')
+    });
+    const achGold = newAchievements.reduce((s, a) => s + (a.rewardGold || 0), 0);
+    const achCores = newAchievements.reduce((s, a) => s + (a.rewardCores || 0), 0);
+    const mergedAchievements = Array.from(new Set([...(latest.achievements || []), ...newAchievements.map(a => a.id)]));
+
+    // Update Daily Bounties progress!
+    const todayStr = getLocalDateString();
+    const curBounties = normalizeDailyBounties(latest.dailyBounties, todayStr);
+    const nextBounties = {
+      ...curBounties,
+      runs: curBounties.runs + (stats.correctCount > 0 ? 1 : 0),
+      bestCombo: Math.max(curBounties.bestCombo, stats.maxCombo),
+      flashTotal: curBounties.flashTotal + stats.flashCount
+    };
+
+    const updatedData = {
+      ...latest,
+      hp: latest.maxHp || 100,
+      gold: (latest.gold || 0) + earnedGold + achGold,
+      dataCores: (latest.dataCores || 0) + achCores,
+      achievements: mergedAchievements,
+      dailyBounties: nextBounties,
+      bossKills: (latest.bossKills || 0) + 1,
+      lastAvgSpeed: avgSpeed > 0 ? Number(avgSpeed.toFixed(2)) : (latest.lastAvgSpeed || 0),
+      bestAvgSpeed: nextBestSpeed > 0 ? Number(nextBestSpeed.toFixed(2)) : 0
+    };
+    saveGame(updatedData);
+
+    const nextRankInfo = computeSkillProfile(updatedData);
+    const isRankUp = Boolean(stats.prevRankTitle && nextRankInfo.currentRank.title !== stats.prevRankTitle);
+
+    if (newAchievements.length > 0) {
+      sfx.playAchievement();
+      const firstAch = newAchievements[0];
+      triggerArcadeBanner({
+        kind: 'achievement',
+        badge: firstAch.badge,
+        title: firstAch.title,
+        subtitle: `+${firstAch.rewardGold} G${firstAch.rewardCores ? ` / +${firstAch.rewardCores} 資料核心` : ''}`
+      }, 3200);
+    }
+
+    vfxCanvasRef.current?.triggerCelebration(isRankUp ? 'UR' : 'SSR');
+
+    const reportObj = {
+      avgSpeed,
+      prevAvgSpeed: latest.lastAvgSpeed || 0,
+      isNewBestSpeed,
+      flashCount: stats.flashCount,
+      maxCombo: stats.maxCombo,
+      goldenSlain: stats.goldenSlain,
+      activeProtocols: [...activeProtocolsRef.current],
+      newAchievements,
+      achGold,
+      achCores,
+      correctCount: stats.correctCount,
+      totalAnswered: stats.totalAnswered,
+      levelUps: stats.levelUps,
+      nemesisSlain: stats.nemesisSlain,
+      earnedGold: earnedGold + stats.battleGold + achGold,
+      bonusGold: stats.battleGold,
+      isOverload: enteredOverload,
+      isRankUp,
+      prevRankTitle: stats.prevRankTitle,
+      rankInfo: nextRankInfo
+    };
+
+    tts.stop();
+    setWaveProtocolChoices(null);
+    setLimitCutIn(null);
+    setScreen('menu');
+
+    // Present interactive 3-tap Victory Cyber Loot Box before the Battle Report!
+    if (stats.correctCount >= 1) {
+      const accuracy = stats.totalAnswered > 0 ? Math.round((stats.correctCount / stats.totalAnswered) * 100) : 100;
+      pendingBattleReportRef.current = reportObj;
+      setPendingLootBox(rollVictoryLootBox(accuracy, isBlitz));
+    } else {
+      setBattleReport(reportObj);
+    }
+  };
+
+  // 60-Second Blitz Mode Countdown Timer
+  useEffect(() => {
+    if (screen !== 'battle' || waveState.mode !== 'blitz') return;
+    if (isPaused || feedback.show || pendingLootBox) return;
+    if (blitzTimeLeft <= 0) {
+      sfx.playWarning();
+      finishRun(playerDataRef.current.hp, false, true);
+      return;
+    }
+    const timer = setTimeout(() => {
+      const nextSec = blitzTimeLeft - 1;
+      if (nextSec > 0 && nextSec <= 10) {
+        sfx.playBlitzTick(nextSec <= 5);
+      }
+      setBlitzTimeLeft(nextSec);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [screen, waveState.mode, blitzTimeLeft, isPaused, feedback.show, pendingLootBox]);
+
+  const handleLootCrackTap = (step, opened, tier) => {
+    triggerScreenShake();
+    if (!opened) {
+      triggerImpactFlash('white');
+      vfxCanvasRef.current?.triggerAttack({ style: 'vfx_cyber', isCrit: step >= 2, x: 0.5, y: 0.48 });
+    } else {
+      triggerImpactFlash('gold');
+      vfxCanvasRef.current?.triggerCelebration(tier === 'jackpot' ? 'UR' : 'SSR');
+      vfxCanvasRef.current?.triggerCoinRain(tier === 'jackpot' ? 36 : 22);
+    }
+  };
+
+  const handleClaimLootBox = (box) => {
+    setPendingLootBox(null);
+    if (box) {
+      const latest = playerDataRef.current;
+      saveGame({
+        ...latest,
+        gold: (latest.gold || 0) + (box.gold || 0),
+        dataCores: (latest.dataCores || 0) + (box.cores || 0),
+        gachaTickets: (latest.gachaTickets || 0) + (box.tickets || 0)
+      });
+    }
+    const report = pendingBattleReportRef.current;
+    pendingBattleReportRef.current = null;
+    if (report) {
+      setBattleReport({
+        ...report,
+        earnedGold: (report.earnedGold || 0) + (box?.gold || 0)
+      });
+    }
+  };
+
+  const handleClaimBounty = (bountyDef) => {
+    const todayStr = getLocalDateString();
+    const latest = playerDataRef.current;
+    const bState = normalizeDailyBounties(latest.dailyBounties, todayStr);
+    const val = bState[bountyDef.metric] || 0;
+    if (val < bountyDef.target || bState.claimed.includes(bountyDef.id)) return;
+
+    sfx.playCoinBurst(6);
+    sfx.haptic([20, 20, 35]);
+    vfxCanvasRef.current?.triggerCoinRain(24);
+    const nextBounties = {
+      ...bState,
+      claimed: [...bState.claimed, bountyDef.id]
+    };
+    saveGame({
+      ...latest,
+      gold: (latest.gold || 0) + bountyDef.rewardGold,
+      dataCores: (latest.dataCores || 0) + (bountyDef.rewardCores || 0),
+      dailyBounties: nextBounties
+    });
+    const coreTxt = bountyDef.rewardCores > 0 ? ` + ${bountyDef.rewardCores} 資料核心` : '';
+    showToast(`🎯 每日懸賞完成！獲得 +${bountyDef.rewardGold} G${coreTxt}`, 'success');
+  };
+
+  const handleTriggerLimitBreak = () => {
+    if (limitGauge < 100 || isAnsweringRef.current || feedback.show || isPaused || !combatUI.data) return;
+
+    const themeKey = activeSetBonus?.key || equippedVFX?.set || 'default';
+    setLimitGauge(0);
+    setLimitBuffTurns((prev) => prev + 2);
+
+    sfx.playLimitBreak();
+    sfx.haptic([40, 30, 60, 30, 80]);
+    triggerScreenShake();
+    triggerImpactFlash('gold');
+    vfxCanvasRef.current?.triggerLimitBreak(themeKey);
+
+    const cutId = Date.now();
+    setLimitCutIn({ id: cutId, themeKey });
+    if (limitTimerRef.current) clearTimeout(limitTimerRef.current);
+    limitTimerRef.current = setTimeout(() => {
+      limitTimerRef.current = null;
+      setLimitCutIn((prev) => (prev?.id === cutId ? null : prev));
+    }, 1450);
+
+    // Tactical Limit Break battlefield effect: eliminate ALL wrong choices or decode heavy hints!
+    const type = combatUI.type;
+    if (type === 'vocab' || type === 'mcq' || type === 'reading' || type === 'potion') {
+      let options = [];
+      let correctIdx = -1;
+      if (type === 'vocab') {
+        options = combatUI.data.options || [];
+        const expected = combatUI.data.vocabMode === 'meaning' ? combatUI.data.usage : combatUI.data.answers?.[0];
+        correctIdx = options.findIndex(o => o === expected);
+        if (tts.isSupported()) tts.speak(combatUI.data.ch);
+      } else if (type === 'mcq' || type === 'potion') {
+        options = combatUI.data.options || [];
+        correctIdx = combatUI.data.correct;
+      } else if (type === 'reading') {
+        const qData = combatUI.data.questions?.[combatUI.readingStep];
+        options = qData?.options || [];
+        correctIdx = qData?.correct ?? -1;
+      }
+      const allWrong = options.map((_, idx) => idx).filter(idx => idx !== correctIdx);
+      setEliminatedOptions(allWrong);
+    } else if (type === 'type') {
+      setScanHintRevealed(true);
+      setShowTranslationHint(true);
+    } else if (type === 'sort') {
+      const targetOrder = combatUI.data.correctOrder || [];
+      let curSlots = [...combatUI.slots];
+      let curAvail = [...(combatUI.data.available || [])];
+      let placed = 0;
+      for (let slotIdx = 0; slotIdx < curSlots.length && placed < 2; slotIdx++) {
+        if (curSlots[slotIdx] === null) {
+          const expectedPart = combatUI.data.parts[targetOrder[slotIdx]];
+          const availIdx = curAvail.findIndex(p => p === expectedPart);
+          if (availIdx !== -1) {
+            curSlots[slotIdx] = expectedPart;
+            curAvail[availIdx] = null;
+            placed += 1;
+          }
+        }
+      }
+      if (placed > 0) {
+        setCombatUI(prev => ({ ...prev, slots: curSlots, data: { ...prev.data, available: curAvail } }));
+      }
+    }
+
+    showToast('⚡ LIMIT BREAK 解放！干擾全滅＋2 回合無敵護盾與 3X 暴擊賞金！', 'success');
+  };
+
+  const handleTestVfx = (vfxItem, e) => {
+    if (e) e.stopPropagation();
+    const styleId = vfxItem?.id || 'default';
+    sfx.playHit(7, true, true);
+    setTimeout(() => sfx.playShatter(), 110);
+    sfx.haptic([20, 15, 30]);
+    triggerScreenShake();
+    triggerImpactFlash(vfxItem?.rarity === 'UR' || vfxItem?.rarity === 'SSR' ? 'gold' : 'white');
+    vfxCanvasRef.current?.triggerAttack({
+      style: styleId,
+      isCrit: true,
+      isFever: vfxItem?.rarity === 'UR',
+      x: 0.5,
+      y: 0.42
+    });
+    showToast(`⚔️ 試斬展示：${vfxItem ? vfxItem.item : '【預設】標準光斬'}`, 'info');
+  };
+
   const handleNext = (newHp, requeuedCurrent = false) => {
     let enteredOverload = waveState.overloadMode;
-    if (newHp <= 0 && !enteredOverload) {
+    if (newHp <= 0 && !enteredOverload && waveState.mode !== 'blitz') {
       enteredOverload = true;
       showToast("⚠️ 護盾歸零！進入「過載續戰」：仍可完成本場學習與戰報，通關津貼減半", "error");
     }
@@ -830,101 +1270,7 @@ export default function App() {
 
     const nextIndex = waveState.currentIndex + 1;
     if (nextIndex >= effectiveQueue.length) {
-      const baseGold = waveState.mode === 'mixed' ? 500 : (waveState.mode === 'reading' ? 300 : 250);
-      let earnedGold = baseGold;
-      if (equippedSkin?.id === 'skin_sakura') earnedGold = Math.floor(earnedGold * 1.2);
-      else if (equippedSkin?.id === 'skin_r1') earnedGold = Math.floor(earnedGold * 1.1);
-      if (equippedSkin?.id === 'skin_r_conbini') earnedGold += 60;
-      if (equippedSkin?.id === 'skin_ur1') earnedGold += 100;
-      if (activeSetBonus?.key === 'sakura') earnedGold = Math.floor(earnedGold * 1.4);
-      if (activeSetBonus?.key === 'mythic') earnedGold = Math.floor(earnedGold * 1.5);
-      if (activeSetBonus?.key === 'shachiku') earnedGold += 120;
-      if (activeSetBonus?.key === 'chuuni') earnedGold += 100;
-      if (equippedVFX?.id === 'vfx_ur1') earnedGold += 150;
-      if (activeProtocolsRef.current.includes('devils_pact')) earnedGold = Math.floor(earnedGold * 1.5);
-      if (enteredOverload) earnedGold = Math.floor(earnedGold * 0.5);
-
-      const latest = playerDataRef.current;
-      const stats = runStatsRef.current;
-      const avgSpeed = stats.responseTimes.length > 0
-        ? stats.responseTimes.reduce((s, v) => s + v, 0) / stats.responseTimes.length
-        : 0;
-      const prevBest = latest.bestAvgSpeed || 0;
-      const isNewBestSpeed = avgSpeed > 0 && (prevBest === 0 || avgSpeed < prevBest);
-      const nextBestSpeed = isNewBestSpeed ? avgSpeed : prevBest;
-
-      // Evaluate hidden surprise achievements!
-      const newAchievements = evaluateRunAchievements({
-        existingIds: latest.achievements || [],
-        maxFlashStreak: stats.maxFlashStreak,
-        maxCombo: stats.maxCombo,
-        finalHp: newHp,
-        isOverload: enteredOverload,
-        correctCount: stats.correctCount,
-        totalAnswered: stats.totalAnswered,
-        damageTakenTotal: stats.damageTakenTotal,
-        goldenSlain: stats.goldenSlain,
-        nemesisSlainCount: stats.nemesisSlain.length,
-        usedDevilsPact: activeProtocolsRef.current.includes('devils_pact')
-      });
-      const achGold = newAchievements.reduce((s, a) => s + (a.rewardGold || 0), 0);
-      const achCores = newAchievements.reduce((s, a) => s + (a.rewardCores || 0), 0);
-      const mergedAchievements = Array.from(new Set([...(latest.achievements || []), ...newAchievements.map(a => a.id)]));
-
-      const updatedData = {
-        ...latest,
-        hp: latest.maxHp || 100,
-        gold: (latest.gold || 0) + earnedGold + achGold,
-        dataCores: (latest.dataCores || 0) + achCores,
-        achievements: mergedAchievements,
-        bossKills: (latest.bossKills || 0) + 1,
-        lastAvgSpeed: avgSpeed > 0 ? Number(avgSpeed.toFixed(2)) : (latest.lastAvgSpeed || 0),
-        bestAvgSpeed: nextBestSpeed > 0 ? Number(nextBestSpeed.toFixed(2)) : 0
-      };
-      saveGame(updatedData);
-
-      const nextRankInfo = computeSkillProfile(updatedData);
-      const isRankUp = Boolean(stats.prevRankTitle && nextRankInfo.currentRank.title !== stats.prevRankTitle);
-
-      if (newAchievements.length > 0) {
-        sfx.playAchievement();
-        const firstAch = newAchievements[0];
-        triggerArcadeBanner({
-          kind: 'achievement',
-          badge: firstAch.badge,
-          title: firstAch.title,
-          subtitle: `+${firstAch.rewardGold} G${firstAch.rewardCores ? ` / +${firstAch.rewardCores} 資料核心` : ''}`
-        }, 3200);
-      }
-
-      vfxCanvasRef.current?.triggerCelebration(isRankUp ? 'UR' : 'SSR');
-
-      setBattleReport({
-        avgSpeed,
-        prevAvgSpeed: latest.lastAvgSpeed || 0,
-        isNewBestSpeed,
-        flashCount: stats.flashCount,
-        maxCombo: stats.maxCombo,
-        goldenSlain: stats.goldenSlain,
-        activeProtocols: [...activeProtocolsRef.current],
-        newAchievements,
-        achGold,
-        achCores,
-        correctCount: stats.correctCount,
-        totalAnswered: stats.totalAnswered,
-        levelUps: stats.levelUps,
-        nemesisSlain: stats.nemesisSlain,
-        earnedGold: earnedGold + stats.battleGold + achGold,
-        bonusGold: stats.battleGold,
-        isOverload: enteredOverload,
-        isRankUp,
-        prevRankTitle: stats.prevRankTitle,
-        rankInfo: nextRankInfo
-      });
-
-      tts.stop();
-      setWaveProtocolChoices(null);
-      setScreen('menu');
+      finishRun(newHp, enteredOverload, waveState.mode === 'blitz');
     } else {
       const nextEncounter = effectiveQueue[nextIndex];
       const waveChanged = nextEncounter.wave > waveState.currentWave;
@@ -1220,6 +1566,20 @@ export default function App() {
         if (activeProtocolsRef.current.includes('gold_overclock')) {
           questionGold *= 2;
         }
+        // Limit Break 3x Super Crit multiplier!
+        if (limitBuffTurns > 0) {
+          questionGold *= 3;
+          setLimitBuffTurns(t => Math.max(0, t - 1));
+        }
+
+        // Charge Limit Break gauge!
+        const gaugeGain = isFlashRead ? 35 : (isFeverNow ? 30 : 20);
+        setLimitGauge(g => Math.min(100, g + gaugeGain));
+
+        // 60s Blitz Mode: +2s bonus time per correct answer!
+        if (waveState.mode === 'blitz') {
+          setBlitzTimeLeft(t => Math.min(60, t + 2));
+        }
 
         // Golden Glitch Jackpot!
         if (combatUI.isGolden) {
@@ -1279,21 +1639,24 @@ export default function App() {
         runStatsRef.current.battleGold += questionGold;
       }
 
-      // Dynamic Sound Engine 2.0 + Canvas 2D Particle VFX!
-      const isBigHit = Boolean(isFlashRead || luckyBonus || combatUI.isGolden || defeatedNemesis || isFeverNow);
+      // Dynamic Sound Engine 2.0 + Canvas 2D Particle VFX + Haptics!
+      const isBigHit = Boolean(isFlashRead || luckyBonus || combatUI.isGolden || defeatedNemesis || isFeverNow || limitBuffTurns > 0);
       if (combatUI.type === 'potion') {
         sfx.playHeal();
+        sfx.haptic(15);
         triggerDamageNumber(`🛡️ +${heal}`, false, true);
         triggerFx('heal');
         triggerImpactFlash('emerald');
         vfxCanvasRef.current?.triggerHeal(0.5, 0.28);
       } else {
         sfx.playHit(newCombo, isBigHit, isFeverNow);
+        sfx.haptic(isBigHit ? [20, 15, 25] : 12);
         setTimeout(() => sfx.playShatter(), 110);
         setKilledMonster(true);
 
         const prefix = combatUI.isGolden ? '💎 ' : (isFlashRead || luckyBonus || isFeverNow ? '⚡ ' : '');
-        triggerDamageNumber(`${prefix}+${questionGold} G`, isBigHit || questionGold >= 20);
+        const blitzTag = waveState.mode === 'blitz' ? ' (+2s)' : '';
+        triggerDamageNumber(`${prefix}+${questionGold} G${blitzTag}`, isBigHit || questionGold >= 20);
         if (isBigHit || waveState.currentWave === 3) triggerScreenShake();
         triggerImpactFlash(combatUI.isGolden || isFlashRead ? 'gold' : 'white');
 
@@ -1322,6 +1685,16 @@ export default function App() {
             title: '🔥 FEVER MODE // 賞金 x2',
             subtitle: '連續 5 斬超頻啟動！雙倍賞金＋雙重交叉斬全開'
           }, 1250);
+        } else if (newCombo === 8 || newCombo === 12 || newCombo === 16) {
+          sfx.playFeverStart();
+          vfxCanvasRef.current?.triggerCelebration('UR');
+          const milestoneMap = {
+            8: { code: '8 COMBO // UNSTOPPABLE', title: '🔥 勢不可擋・UNSTOPPABLE!!', sub: '神經同步率突破 200%！' },
+            12: { code: '12 COMBO // CYBER GODLIKE', title: '⚡ 神乎其技・GODLIKE!!', sub: '日語直覺完全覺醒！' },
+            16: { code: '16 COMBO // TRANSCENDENT', title: '👑 語譯無雙・超越次元!!', sub: '傳說級連斬紀錄達成！' }
+          };
+          const m = milestoneMap[newCombo];
+          triggerArcadeBanner({ kind: 'fever', code: m.code, title: m.title, subtitle: m.sub }, 1250);
         }
 
         if (combatUI.type === 'vocab') triggerFx('slash');
@@ -1354,7 +1727,7 @@ export default function App() {
       }
 
       saveGame(pData);
-      const shouldSkipBlockingModal = flowMode && combatUI.type !== 'reading';
+      const shouldSkipBlockingModal = (flowMode || waveState.mode === 'blitz') && combatUI.type !== 'reading';
       if (mistakeInfo && !shouldSkipBlockingModal) {
         answerTimerRef.current = setTimeout(() => {
           answerTimerRef.current = null;
@@ -1366,10 +1739,14 @@ export default function App() {
         answerTimerRef.current = setTimeout(() => {
           answerTimerRef.current = null;
           handleNext(pData.hp);
-        }, combatUI.isGolden ? 820 : 600);
+        }, waveState.mode === 'blitz' ? 380 : (combatUI.isGolden ? 820 : 600));
       }
     } else {
       runStatsRef.current.flashStreak = 0;
+
+      if (waveState.mode === 'blitz') {
+        setBlitzTimeLeft(t => Math.max(0, t - 4));
+      }
 
       let protectedCombo = false;
       if (equippedChip?.id === 'chip_r_anime' && !waveState.comboShieldUsed && combo > 0) {
@@ -1383,28 +1760,35 @@ export default function App() {
         ? 5
         : (combatUI.type === 'potion' ? 10 : (waveState.currentWave === 3 ? 25 : 15));
 
-      if (activeSetBonus?.key === 'sakura') {
-        dmgTaken = Math.max(1, Math.floor(dmgTaken * 0.8));
-      }
-      if (activeSetBonus?.key === 'shachiku') {
-        dmgTaken = Math.max(1, Math.floor(dmgTaken * 0.75));
-      }
-      if (equippedChip?.id === 'chip_r_keigo') {
-        dmgTaken = Math.max(1, dmgTaken - 3);
-      }
-      if (activeSetBonus?.key === 'izakaya' && Math.random() < 0.25) {
+      if (limitBuffTurns > 0) {
         dmgTaken = 0;
-        showToast("🍻 醉拳閃避發動！完美躲過護盾損失！", "success");
-      }
+        setLimitBuffTurns(t => Math.max(0, t - 1));
+        showToast('⚡ 奧義無敵護盾生效！完全抵禦本次護盾傷害！', 'success');
+      } else {
+        if (activeSetBonus?.key === 'sakura') {
+          dmgTaken = Math.max(1, Math.floor(dmgTaken * 0.8));
+        }
+        if (activeSetBonus?.key === 'shachiku') {
+          dmgTaken = Math.max(1, Math.floor(dmgTaken * 0.75));
+        }
+        if (equippedChip?.id === 'chip_r_keigo') {
+          dmgTaken = Math.max(1, dmgTaken - 3);
+        }
+        if (activeSetBonus?.key === 'izakaya' && Math.random() < 0.25) {
+          dmgTaken = 0;
+          showToast("🍻 醉拳閃避發動！完美躲過護盾損失！", "success");
+        }
 
-      if (equippedChip?.id === 'chip_ur1' && !waveState.shieldUsed && ((pData.hp || 0) - dmgTaken <= 0) && (pData.hp || 0) > 0) {
-        setWaveState(prev => ({ ...prev, shieldUsed: true }));
-        dmgTaken = Math.max(0, (pData.hp || 0) - 1);
-        showToast("🛡️ 量子死線防禦發動！強制保留 1 點護盾！", "success");
+        if (equippedChip?.id === 'chip_ur1' && !waveState.shieldUsed && ((pData.hp || 0) - dmgTaken <= 0) && (pData.hp || 0) > 0) {
+          setWaveState(prev => ({ ...prev, shieldUsed: true }));
+          dmgTaken = Math.max(0, (pData.hp || 0) - 1);
+          showToast("🛡️ 量子死線防禦發動！強制保留 1 點護盾！", "success");
+        }
       }
 
       runStatsRef.current.damageTakenTotal += dmgTaken;
       sfx.playError(dmgTaken >= 20);
+      sfx.haptic([35, 25, 45]);
       triggerScreenShake();
       triggerImpactFlash('rose');
       vfxCanvasRef.current?.triggerDamage();
@@ -1452,7 +1836,7 @@ export default function App() {
   };
 
   const handleVocabClick = (opt) => {
-    if (!combatUI.data) return;
+    if (!combatUI.data || isBattleScrollGuarded()) return;
     const isMeaningMode = combatUI.data.vocabMode === 'meaning';
     const expected = isMeaningMode ? combatUI.data.usage : combatUI.data.answers[0];
     const correctDisplay = isMeaningMode ? `${combatUI.data.answers[0]}（${combatUI.data.usage}）` : combatUI.data.answers[0];
@@ -1465,7 +1849,7 @@ export default function App() {
     });
   };
   const handleSortClick = (word, isAvailable, index) => {
-    if (!combatUI.data || isAnsweringRef.current) return;
+    if (!combatUI.data || isAnsweringRef.current || isBattleScrollGuarded()) return;
     let newSlots = [...combatUI.slots], newAvailable = [...combatUI.data.available];
     if (isAvailable) {
       const emptyIdx = newSlots.findIndex(s => s === null); if (emptyIdx === -1) return;
@@ -1516,7 +1900,7 @@ export default function App() {
     processAnswer(isCorrect, 0, { q: combatUI.data.prompt, a: correctLabel, exp: combatUI.data.translation, example: combatUI.data.example, exampleZh: combatUI.data.exampleZh });
   };
   const handlePotionClick = (idx) => {
-    if (!combatUI.data) return;
+    if (!combatUI.data || isBattleScrollGuarded()) return;
     const correctOpt = combatUI.data.options[combatUI.data.correct];
     const fullSentence = combatUI.data.context.includes('___')
       ? combatUI.data.context.replace('___', correctOpt)
@@ -1530,12 +1914,12 @@ export default function App() {
     });
   };
   const handleMcqClick = (idx) => {
-    if (!combatUI.data) return;
+    if (!combatUI.data || isBattleScrollGuarded()) return;
     processAnswer(idx === combatUI.data.correct, 0, { q: combatUI.data.question, a: combatUI.data.options[combatUI.data.correct], exp: combatUI.data.explanation, example: combatUI.data.example, exampleZh: combatUI.data.exampleZh });
   };
 
   const handleReadingClick = (idx) => {
-    if(!combatUI.data || !combatUI.data.questions || isAnsweringRef.current) return;
+    if(!combatUI.data || !combatUI.data.questions || isAnsweringRef.current || isBattleScrollGuarded()) return;
     const qData = combatUI.data.questions[combatUI.readingStep];
 
     const optionsText = qData.optionTranslations && qData.optionTranslations.length > 0
@@ -1687,16 +2071,18 @@ export default function App() {
     return { item: wonItem, rarity: wonItem.rarity, isDuplicate: isDup };
   };
 
-  const executeGacha = (poolType = 'virtual', count = 1) => {
+  const executeGacha = (poolType = 'virtual', count = 1, useTicket = false) => {
     sfx.init();
     if (gachaState.status !== 'idle') return;
-    const singleCost = poolType === 'virtual' ? 300 : 500;
-    const cost = count === 10 ? (singleCost * 9) : singleCost;
-
     const latestPlayer = playerDataRef.current;
-    if ((latestPlayer.gold || 0) < cost) {
+    const usingFreeTicket = Boolean(useTicket && poolType === 'virtual' && count === 1 && (latestPlayer.gachaTickets || 0) > 0);
+    const singleCost = poolType === 'virtual' ? 300 : 500;
+    const cost = usingFreeTicket ? 0 : (count === 10 ? (singleCost * 9) : singleCost);
+
+    if (!usingFreeTicket && (latestPlayer.gold || 0) < cost) {
       setBtnShake(true);
       sfx.playError();
+      sfx.haptic(40);
       setTimeout(() => setBtnShake(false), 500);
       return showToast(`金幣不足！需要 ${cost} G`, "error");
     }
@@ -1767,6 +2153,7 @@ export default function App() {
     saveGame({
       ...latestPlayer,
       gold: (latestPlayer.gold || 0) - cost + refundGold,
+      gachaTickets: Math.max(0, (latestPlayer.gachaTickets || 0) - (usingFreeTicket ? 1 : 0)),
       inventory: addedInventory,
       pityCount: tempPity,
       dataCores: (latestPlayer.dataCores || 0) + gainedCores,
@@ -1962,7 +2349,7 @@ export default function App() {
   };
 
   return (
-    <div className={`h-screen h-[100dvh] min-h-screen bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50'} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''}`}>
+    <div className={`h-[100dvh] max-h-[100dvh] w-full bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50'} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''}`}>
 
       {/* Cyber Atmosphere Layers */}
       <div className={`absolute inset-0 pointer-events-none z-0 ${isFeverActive ? 'cyber-grid-fever' : 'cyber-grid-bg'}`} />
@@ -2039,6 +2426,16 @@ export default function App() {
         </div>
       )}
 
+      {/* --- 終極必殺技 LIMIT BREAK Cut-in --- */}
+      <LimitBreakOverlay cutIn={limitCutIn} onDismiss={() => setLimitCutIn(null)} />
+
+      {/* --- 勝利互動空投寶箱 (3 連擊敲開) --- */}
+      <LootBoxModal
+        lootBox={pendingLootBox}
+        onCrackTap={handleLootCrackTap}
+        onClaim={handleClaimLootBox}
+      />
+
       {/* --- 波次間 Roguelike 駭客協議三選一 --- */}
       <WaveProtocolModal
         nextWave={waveState.currentWave}
@@ -2067,7 +2464,7 @@ export default function App() {
             {account && (
               <div className="flex items-center gap-1.5 text-xs text-gray-400 font-mono min-w-0">
                 {account.mode === 'email' ? <Mail size={11} className="text-cyan-500 shrink-0" /> : <Smartphone size={11} className="text-cyan-500 shrink-0" />}
-                <span className="truncate max-w-[160px]">{account.value}</span>
+                <span className="truncate max-w-[140px]">{account.value}</span>
                 {screen !== 'battle' && screen !== 'login' && (
                   <button
                     type="button"
@@ -2081,7 +2478,15 @@ export default function App() {
               </div>
             )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleBgm}
+              className={`p-1.5 rounded-lg border transition-colors ${bgmEnabled ? 'text-cyan-300 bg-cyan-950/70 border-cyan-600/60 shadow-[0_0_8px_rgba(34,211,238,0.3)]' : 'text-gray-500 bg-gray-900 border-gray-800 hover:text-gray-300'}`}
+              title={bgmEnabled ? '關閉賽博合成器 BGM' : '開啟賽博合成器 BGM'}
+            >
+              <Music size={14} />
+            </button>
             <button onClick={() => { const next = !soundEnabled; setSoundEnabled(next); sfx.enabled = next; tts.enabled = next; if (!next) tts.stop(); }} className="text-gray-400 hover:text-white p-1" title="切換音效與日語發音">
               {soundEnabled ? <Volume2 size={16}/> : <VolumeX size={16}/>}
             </button>
@@ -2103,7 +2508,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 min-h-0 overflow-y-auto flex flex-col relative">
+      <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col relative">
         {screen === 'login' && (
           <LoginScreen onLogin={handleLoginSuccess} />
         )}
@@ -2114,11 +2519,16 @@ export default function App() {
           const nemesisPendingCount = Object.entries(playerData.mistakeCounts || {}).filter(([id, c]) => c >= 2 && (masteryObj[id] || 0) === 0).length;
           const currentTierObj = DIFFICULTY_TIERS.find(t => t.id === difficultyTier) || DIFFICULTY_TIERS[0];
           const currentModeObj = PRACTICE_MODES.find(m => m.id === practiceMode) || PRACTICE_MODES[0];
-          const checkedInToday = playerData.lastLoginDate === getLocalDateString();
+          const todayStr = getLocalDateString();
+          const checkedInToday = playerData.lastLoginDate === todayStr;
+          const dailyState = normalizeDailyBounties(playerData.dailyBounties, todayStr);
+          const claimableBounties = DAILY_BOUNTY_DEFS.filter(
+            (b) => (dailyState[b.metric] || 0) >= b.target && !dailyState.claimed.includes(b.id)
+          ).length;
 
           return (
           <div className="flex-1 flex flex-col p-4 gap-3 justify-between relative">
-            {/* 頂部精簡狀態列：淨化進度 + 每日簽到 */}
+            {/* 頂部精簡狀態列：淨化進度 + 每日簽到 + 每日懸賞 */}
             <div className="bg-gray-900/75 backdrop-blur-sm p-3 rounded-2xl border border-cyan-900/60 flex flex-col gap-2 shadow-inner">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -2133,6 +2543,16 @@ export default function App() {
                     className="text-[10px] text-cyan-400 hover:text-cyan-200 font-bold underline"
                   >
                     {showDetailedProgress ? '收合' : '詳情'}
+                  </button>
+                  <button
+                    onClick={() => setShowBounties(!showBounties)}
+                    className={`px-2 py-1 rounded-full text-[10px] font-black flex items-center gap-1 border transition-all ${
+                      claimableBounties > 0
+                        ? 'bg-amber-500 text-black border-amber-300 animate-pulse shadow-[0_0_12px_rgba(251,191,36,0.65)]'
+                        : 'bg-gray-800 text-amber-300 border-amber-700/60 hover:bg-gray-700'
+                    }`}
+                  >
+                    🎯 懸賞 {dailyState.claimed.length}/3
                   </button>
                   <button
                     onClick={handleDailyCheckIn}
@@ -2151,6 +2571,50 @@ export default function App() {
               <div className="h-2 bg-gray-800 rounded-full overflow-hidden border border-cyan-900/50">
                 <div className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-1000 shadow-[0_0_8px_cyan]" style={{ width: `${purificationRate}%` }} />
               </div>
+
+              {/* 每日懸賞展開面板 */}
+              {(showBounties || claimableBounties > 0) && (
+                <div className="bg-gray-950/90 p-2.5 rounded-xl border border-amber-700/40 flex flex-col gap-1.5 mt-0.5 animate-in slide-in-from-top-2">
+                  <div className="flex items-center justify-between text-[10px] font-black text-amber-300">
+                    <span>🎯 今日賽博懸賞任務（每日重置）</span>
+                    {showBounties && (
+                      <button type="button" onClick={() => setShowBounties(false)} className="text-gray-400 hover:text-white underline">收合</button>
+                    )}
+                  </div>
+                  {DAILY_BOUNTY_DEFS.map((b) => {
+                    const val = Math.min(b.target, dailyState[b.metric] || 0);
+                    const isClaimed = dailyState.claimed.includes(b.id);
+                    const canClaim = val >= b.target && !isClaimed;
+                    return (
+                      <div key={b.id} className="flex items-center justify-between gap-2 bg-gray-900/90 border border-gray-800 rounded-lg px-2.5 py-1.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11px] font-bold text-gray-200 truncate">
+                            {b.icon} {b.title} <span className="text-cyan-400 font-mono text-[10px]">({val}/{b.target})</span>
+                          </div>
+                          <div className="text-[9px] text-yellow-400/90 font-bold">
+                            獎勵：+{b.rewardGold}G{b.rewardCores > 0 ? ` +${b.rewardCores}核心` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canClaim}
+                          onClick={() => handleClaimBounty(b)}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black shrink-0 transition-transform ${
+                            isClaimed
+                              ? 'bg-gray-800 text-gray-500'
+                              : canClaim
+                                ? 'bg-amber-400 hover:bg-amber-300 text-black shadow-[0_0_10px_gold] active:scale-95'
+                                : 'bg-gray-800/80 text-gray-500'
+                          }`}
+                        >
+                          {isClaimed ? '已領' : (canClaim ? '領獎!' : '進行中')}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {showDetailedProgress && (
                 <div className="bg-gray-950/90 p-2.5 rounded-lg border border-gray-800 text-[11px] text-gray-400 flex flex-col gap-1 mt-1 animate-in slide-in-from-top-2">
                   <div className="flex justify-between"><span>單字 (Vocab)</span><span>{Object.entries(masteryObj).filter(([id, c]) => c >= 3 && VOCAB_IDS.has(id)).length} / {VOCAB_DATA.length}</span></div>
@@ -2365,16 +2829,28 @@ export default function App() {
               <div className="grid grid-cols-1 gap-3">
                 <div
                   onClick={() => saveGame({ ...playerData, equipped: { ...playerData.equipped, [itemType]: defaultId } })}
-                  className={`p-4 rounded-xl border-2 flex items-center justify-between cursor-pointer ${isDefaultEquipped ? 'border-cyan-400 bg-cyan-950/30' : 'border-gray-800 bg-gray-900'}`}
+                  className={`p-4 rounded-xl border-2 flex items-center justify-between gap-2 cursor-pointer ${isDefaultEquipped ? 'border-cyan-400 bg-cyan-950/30' : 'border-gray-800 bg-gray-900'}`}
                 >
                   <span className="font-bold">{defaultLabel}</span>
-                  {isDefaultEquipped && <CheckCircle2 className="text-cyan-400" />}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {itemType === 'vfx' && (
+                      <button
+                        type="button"
+                        onClick={(e) => handleTestVfx(null, e)}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-900/80 hover:bg-cyan-700 border border-cyan-400/70 text-cyan-100 text-[11px] font-black active:scale-95 transition-transform"
+                      >
+                        ⚔️ 試斬預覽
+                      </button>
+                    )}
+                    {isDefaultEquipped && <CheckCircle2 className="text-cyan-400" />}
+                  </div>
                 </div>
 
                 {categoryItems.map((item, i) => {
                   const isOwned = ownedIdSet.has(item.id);
                   const isEquipped = playerData.equipped?.[itemType] === item.id;
                   const setLabel = SET_BONUSES[item.set]?.name?.replace(' (3/3)', '');
+                  const isRareFoil = item.rarity === 'UR' || item.rarity === 'SSR';
 
                   if (!isOwned) return (
                     <div key={item.id || i} className="p-4 rounded-xl border-2 border-gray-800 bg-gray-900/50 flex justify-between items-center opacity-60 select-none">
@@ -2387,17 +2863,29 @@ export default function App() {
                   );
 
                   return (
-                    <div
+                    <TiltCard
                       key={item.id || i}
+                      enabled={item.rarity !== 'N'}
                       onClick={() => saveGame({ ...playerData, equipped: { ...playerData.equipped, [itemType]: item.id } })}
-                      className={`p-4 rounded-xl border-2 flex flex-col gap-2 cursor-pointer transition-colors ${isEquipped ? 'border-cyan-400 bg-cyan-950/30 shadow-[0_0_15px_rgba(6,182,212,0.2)]' : 'border-gray-700 bg-gray-800 hover:border-gray-500'}`}
+                      className={`p-4 rounded-xl border-2 flex flex-col gap-2 cursor-pointer transition-colors ${isRareFoil ? 'holo-foil' : ''} ${isEquipped ? 'border-cyan-400 bg-cyan-950/30 shadow-[0_0_15px_rgba(6,182,212,0.25)]' : 'border-gray-700 bg-gray-800 hover:border-gray-500'}`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className={`text-[10px] px-1.5 py-0.5 rounded font-black shrink-0 ${getRarityConfig(item.rarity).badge}`}>{item.rarity}</span>
                           <span className={`font-bold truncate ${getRarityConfig(item.rarity).color}`}>{item.item}</span>
                         </div>
-                        {isEquipped && <CheckCircle2 className="text-cyan-400 shrink-0" />}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {itemType === 'vfx' && (
+                            <button
+                              type="button"
+                              onClick={(e) => handleTestVfx(item, e)}
+                              className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-500/90 to-rose-500/90 hover:brightness-110 text-black text-[11px] font-black active:scale-95 transition-transform shadow-sm"
+                            >
+                              ⚔️ 試斬
+                            </button>
+                          )}
+                          {isEquipped && <CheckCircle2 className="text-cyan-400 shrink-0" />}
+                        </div>
                       </div>
                       {setLabel && (
                         <div className="text-[10px] text-cyan-300/90 font-bold">
@@ -2414,7 +2902,7 @@ export default function App() {
                           「{item.desc}」
                         </div>
                       )}
-                    </div>
+                    </TiltCard>
                   );
                 })}
               </div>
@@ -2570,16 +3058,38 @@ export default function App() {
            const tier = isNonPotion ? getQuestionTier(combatUI.data.id) : null;
            const isNemesis = isNonPotion && currentFailCnt >= 2 && currentLv === 0;
            const readingAnalysis = combatUI.type === 'reading' ? analyzeReadingPassage(combatUI.data.text, masteryObj) : null;
+           const isLongQuestion =
+             combatUI.type === 'reading' ||
+             (combatUI.type === 'type' && stripRuby(combatUI.data.prompt || '').length >= 22) ||
+             (combatUI.type === 'mcq' && stripRuby(combatUI.data.question || '').length >= 28) ||
+             (combatUI.type === 'sort' && stripRuby(combatUI.data.context || '').length >= 24);
 
            return (
-           <div className="flex-1 min-h-0 flex flex-col p-4 relative overflow-hidden">
+           <div className="flex-1 min-h-0 flex flex-col p-3 sm:p-4 relative overflow-hidden">
              <div className="flex justify-between items-center text-xs text-gray-500 mb-2 bg-gray-900/90 backdrop-blur-sm px-3 py-2 rounded-full border border-gray-800 shadow-sm z-10 shrink-0 gap-2">
                <div className="flex items-center gap-2 min-w-0">
-                 <span className="font-bold font-cyber text-cyan-400 bg-cyan-950 px-3 py-1 rounded-full shrink-0">WAVE {waveState.currentWave} / 3</span>
-                 <span className="truncate">進度 {waveState.currentIndex + 1} / {waveState.queue.length}</span>
+                 {waveState.mode === 'blitz' ? (
+                   <span className="font-black font-cyber text-black bg-gradient-to-r from-amber-400 to-rose-400 px-3 py-1 rounded-full shrink-0 shadow-[0_0_12px_rgba(251,191,36,0.5)]">
+                     ⚡ BLITZ
+                   </span>
+                 ) : (
+                   <span className="font-bold font-cyber text-cyan-400 bg-cyan-950 px-3 py-1 rounded-full shrink-0">WAVE {waveState.currentWave} / 3</span>
+                 )}
+                 <span className="truncate">
+                   {waveState.mode === 'blitz' ? `已斬 ${waveState.currentIndex} 題` : `進度 ${waveState.currentIndex + 1} / ${waveState.queue.length}`}
+                 </span>
                </div>
                <div className="flex items-center gap-2 shrink-0">
-                 {waveState.currentWave === 3 && combatUI.type === 'reading' && (
+                 {waveState.mode === 'blitz' && (
+                   <span className={`flex items-center gap-1 font-black font-cyber px-3 py-1 rounded-full text-sm border ${
+                     blitzTimeLeft <= 10
+                       ? 'text-red-200 bg-red-900/95 border-red-400 animate-pulse shadow-[0_0_14px_rgba(244,63,94,0.75)]'
+                       : 'text-amber-300 bg-amber-950/90 border-amber-400/70'
+                   }`}>
+                     <Clock size={14} className={isPaused || feedback.show ? '' : 'animate-spin'} /> {blitzTimeLeft}s
+                   </span>
+                 )}
+                 {waveState.mode !== 'blitz' && waveState.currentWave === 3 && combatUI.type === 'reading' && (
                    relaxedMode ? (
                      <span className="flex items-center gap-1 text-cyan-300 font-bold bg-cyan-950/80 px-2.5 py-1 rounded-full text-[11px] border border-cyan-500/40">
                        ☕ 休閒
@@ -2603,6 +3113,11 @@ export default function App() {
                  {isFeverActive && (
                    <span className="text-[10px] font-black font-cyber px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-500 to-rose-500 text-black shadow-[0_0_12px_rgba(251,191,36,0.75)] animate-pulse">
                      🔥 FEVER 2X GOLD
+                   </span>
+                 )}
+                 {limitBuffTurns > 0 && (
+                   <span className="text-[10px] font-black font-cyber px-2.5 py-0.5 rounded-full bg-gradient-to-r from-cyan-400 to-amber-300 text-black shadow-[0_0_14px_rgba(34,211,238,0.8)] animate-pulse">
+                     ⚡ 奧義無敵 3X（剩 {limitBuffTurns}）
                    </span>
                  )}
                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-gray-900 text-gray-300 border border-gray-700">
@@ -2642,25 +3157,61 @@ export default function App() {
                </div>
              )}
 
-             {/* 主動駭客掃描技能快捷鈕 */}
-             {scanCharges > 0 && !isPaused && !feedback.show && (
-               <div className="flex justify-center mb-1.5 z-10 shrink-0">
-                 <button
-                   type="button"
-                   onClick={handleUseScanSkill}
-                   disabled={isAnswering}
-                   className="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 border border-cyan-300 text-white text-xs font-black flex items-center gap-1.5 shadow-[0_0_18px_rgba(34,211,238,0.55)] active:scale-95 transition-transform disabled:opacity-50"
-                 >
-                   <Eye size={13} /> 啟動量子掃描技能（剩餘 {scanCharges} 次）
-                 </button>
+             {/* 神經超載必殺槽 LIMIT BREAK & 主動技能列 */}
+             {!isPaused && !feedback.show && (
+               <div className="flex flex-col gap-1.5 mb-1.5 z-10 shrink-0">
+                 {limitGauge >= 100 ? (
+                   <button
+                     type="button"
+                     onClick={handleTriggerLimitBreak}
+                     disabled={isAnswering}
+                     className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-rose-600 via-amber-400 to-cyan-400 text-black font-black font-cyber text-xs tracking-wider flex items-center justify-center gap-1.5 shadow-[0_0_24px_rgba(251,191,36,0.85)] border-2 border-white animate-pulse active:scale-95 transition-transform disabled:opacity-50 holo-foil"
+                   >
+                     <Zap size={14} fill="currentColor" /> ⚡ 奧義滿載！點擊解放 LIMIT BREAK ⚡
+                   </button>
+                 ) : (
+                   <div className="flex items-center gap-2 px-1">
+                     <span className="text-[10px] font-black font-cyber text-amber-300/90 shrink-0 flex items-center gap-1">
+                       <Zap size={11} /> LIMIT
+                     </span>
+                     <div className="flex-1 h-1.5 bg-gray-900 rounded-full overflow-hidden border border-amber-800/50">
+                       <div
+                         className="h-full bg-gradient-to-r from-cyan-400 via-amber-400 to-rose-500 transition-all duration-300"
+                         style={{ width: `${limitGauge}%` }}
+                       />
+                     </div>
+                     <span className="text-[10px] font-mono text-amber-300/80 shrink-0 w-7 text-right">{limitGauge}%</span>
+                   </div>
+                 )}
+
+                 {scanCharges > 0 && (
+                   <div className="flex justify-center">
+                     <button
+                       type="button"
+                       onClick={handleUseScanSkill}
+                       disabled={isAnswering}
+                       className="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 border border-cyan-300 text-white text-xs font-black flex items-center gap-1.5 shadow-[0_0_18px_rgba(34,211,238,0.55)] active:scale-95 transition-transform disabled:opacity-50"
+                     >
+                       <Eye size={13} /> 啟動量子掃描技能（剩餘 {scanCharges} 次）
+                     </button>
+                   </div>
+                 )}
                </div>
              )}
 
-             <div className={`flex-1 min-h-0 overflow-y-auto flex flex-col transition-opacity duration-200 ${isPaused || feedback.show ? 'opacity-20 pointer-events-none' : 'opacity-100'}`}>
-               <div className={`relative shrink-0 flex flex-col items-center justify-center ${combatUI.type === 'reading' ? 'py-1 mb-2' : 'my-auto min-h-[165px]'}`}>
+             <div
+               ref={battleScrollRef}
+               onScroll={handleBattleScroll}
+               onTouchStart={handleBattleTouchStart}
+               onTouchMove={handleBattleTouchMove}
+               onTouchEnd={handleBattleTouchEnd}
+               onTouchCancel={handleBattleTouchEnd}
+               className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y flex flex-col transition-opacity duration-200 ${isPaused || feedback.show ? 'opacity-20 pointer-events-none' : 'opacity-100'}`}
+             >
+               <div className={`relative w-full overflow-hidden shrink-0 flex flex-col items-center justify-center ${isLongQuestion ? 'py-0.5 mb-1.5' : 'my-auto min-h-[156px]'}`}>
                  <div className="absolute top-11 right-1 flex flex-col items-end z-20 pointer-events-none transition-all duration-300">
                    {combo > 1 && (
-                     <div className={`font-black font-cyber italic transition-all duration-200 flex flex-col items-end ${getComboStyle()}`}>
+                     <div className={`font-black font-cyber italic origin-right transition-all duration-200 flex flex-col items-end ${getComboStyle()}`}>
                        <div><span className="text-3xl">{combo}</span> <span className="text-sm">COMBO</span></div>
                        {isFeverActive && <span className="text-[9px] tracking-widest bg-amber-400 text-black px-1.5 py-0.5 rounded font-black -mt-1">OVERDRIVE</span>}
                      </div>
@@ -2690,20 +3241,21 @@ export default function App() {
                        isHealed={combatFx === 'heal'}
                        damageNumbers={damageNumbers}
                        vfxOverlay={renderVFX()}
+                       compact={isLongQuestion}
                      />
                    );
                  })()}
 
-                 {equippedSkin?.battleQuip && !combatUI.isGolden && (
+                 {equippedSkin?.battleQuip && !combatUI.isGolden && !isLongQuestion && (
                    <div className="mt-1 px-3 py-1 rounded-full bg-gray-900/90 border border-cyan-800/50 text-[11px] text-cyan-200/90 font-bold text-center max-w-[90%] z-10">
                      {equippedSkin.battleQuip}
                    </div>
                  )}
                </div>
 
-               <div className={`flex-1 flex flex-col gap-4 pb-3 transition-opacity duration-150 ${isAnswering ? 'pointer-events-none opacity-70' : ''} ${combatUI.type === 'reading' ? 'justify-start' : 'justify-end'}`}>
+               <div className={`grow shrink-0 w-full min-w-0 flex flex-col gap-3 pb-3 transition-opacity duration-150 ${isAnswering ? 'pointer-events-none opacity-70' : ''} ${isLongQuestion ? 'justify-start' : 'justify-end'}`}>
                  {combatUI.type === 'vocab' && (
-                   <div className="animate-in slide-in-from-bottom-4">
+                   <div className="w-full min-w-0 animate-in slide-in-from-bottom-4">
                      <div className="text-center text-xs font-bold text-cyan-400 tracking-wider mb-1">
                        {combatUI.data.vocabMode === 'meaning' ? '📖 請選擇正確中文意思' : '🔤 請選擇正確讀音'}
                      </div>
@@ -2714,7 +3266,7 @@ export default function App() {
                            ? 'text-2xl sm:text-3xl tracking-wider'
                            : (chLen >= 4 ? 'text-3xl sm:text-4xl tracking-wider' : 'text-5xl tracking-widest');
                          return (
-                           <div className={`text-center font-black drop-shadow-[0_0_10px_rgba(255,255,255,0.2)] leading-loose ${vocabSizeClass}`}>
+                           <div className={`text-center font-black drop-shadow-[0_0_10px_rgba(255,255,255,0.2)] leading-loose break-words max-w-full ${vocabSizeClass}`}>
                              <RubyText text={combatUI.data.ch} showRuby={false} />
                            </div>
                          );
@@ -2734,9 +3286,9 @@ export default function App() {
                              className="text-[11px] font-bold text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-700/60 px-3 py-1 rounded-full flex items-center gap-1.5 active:scale-95 transition-all max-w-full"
                            >
                              {combatUI.data.vocabMode === 'reading' && combatUI.data.answers?.[0] ? (
-                               <span>💡 輔助提示：讀音共 {combatUI.data.answers[0].length} 個假名</span>
+                               <span className="truncate min-w-0">💡 輔助提示：讀音共 {combatUI.data.answers[0].length} 個假名</span>
                              ) : (
-                               <span className="truncate">
+                               <span className="truncate min-w-0">
                                  💡 語境線索：{combatUI.data.example ? <RubyText text={combatUI.data.example} showRuby={true} /> : '請依假名辨識詞意'}
                                </span>
                              )}
@@ -2766,7 +3318,7 @@ export default function App() {
                              key={i}
                              disabled={isElim}
                              onClick={() => handleVocabClick(opt)}
-                             className={`border-2 p-4 sm:p-5 rounded-xl transition-all font-bold ${
+                             className={`min-w-0 break-words touch-pan-y select-none border-2 p-4 sm:p-5 rounded-xl transition-all font-bold ${
                                isElim
                                  ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
                                  : 'bg-gray-800 border-cyan-900 hover:border-cyan-500 active:bg-cyan-900 active:scale-95'
@@ -2780,10 +3332,10 @@ export default function App() {
                    </div>
                  )}
                  {combatUI.type === 'sort' && (
-                   <div className="flex flex-col gap-4 animate-in slide-in-from-bottom-4">
-                     <div className="flex flex-col items-center justify-center gap-1.5 bg-gray-900/50 p-3 rounded-lg border border-gray-800">
-                       <div className="flex items-center justify-center gap-2">
-                         <div className="text-center text-gray-200 text-lg sm:text-xl font-bold leading-loose"><RubyText text={combatUI.data.context} showRuby={currentLv === 0} /></div>
+                   <div className="w-full min-w-0 flex flex-col gap-3.5 animate-in slide-in-from-bottom-4">
+                     <div className="w-full min-w-0 flex flex-col items-center justify-center gap-1.5 bg-gray-900/50 p-3 rounded-lg border border-gray-800">
+                       <div className="w-full min-w-0 flex items-center justify-center gap-2">
+                         <div className="min-w-0 break-words text-center text-gray-200 text-lg sm:text-xl font-bold leading-loose"><RubyText text={combatUI.data.context} showRuby={currentLv === 0} /></div>
                          {tts.isSupported() && (
                            <button type="button" onClick={() => tts.speak(combatUI.data.context)} title="朗讀題幹" className="p-2 rounded-full bg-gray-800 hover:bg-cyan-900 border border-cyan-700/50 text-cyan-300 active:scale-90 transition-transform shrink-0">
                              <Volume2 size={16} />
@@ -2792,7 +3344,7 @@ export default function App() {
                        </div>
                        {combatUI.data.translation && (
                          currentLv < 2 || showTranslationHint ? (
-                           <div className="text-xs sm:text-sm text-cyan-300/90 font-bold text-center">
+                           <div className="w-full break-words text-xs sm:text-sm text-cyan-300/90 font-bold text-center">
                              🎯 句意：{combatUI.data.translation}
                            </div>
                          ) : (
@@ -2807,22 +3359,22 @@ export default function App() {
                        )}
                      </div>
                      <div className="flex justify-center gap-1.5 sm:gap-2">
-                       {combatUI.slots.map((slot, i) => (<button key={`s${i}`} onClick={() => handleSortClick(slot, false, i)} className={`flex-1 min-w-0 min-h-[4rem] px-1.5 py-1 rounded-lg border-2 flex items-center justify-center text-xs sm:text-sm text-center break-all transition-all leading-snug ${slot ? 'bg-cyan-900 border-cyan-400 text-white font-bold scale-[1.02]' : 'border-dashed border-gray-600 bg-gray-900'}`}><RubyText text={slot} showRuby={currentLv === 0}/></button>))}
+                       {combatUI.slots.map((slot, i) => (<button key={`s${i}`} onClick={() => handleSortClick(slot, false, i)} className={`flex-1 min-w-0 min-h-[4rem] px-1.5 py-1 rounded-lg border-2 flex items-center justify-center text-xs sm:text-sm text-center break-all touch-pan-y select-none transition-all leading-snug ${slot ? 'bg-cyan-900 border-cyan-400 text-white font-bold scale-[1.02]' : 'border-dashed border-gray-600 bg-gray-900'}`}><RubyText text={slot} showRuby={currentLv === 0}/></button>))}
                      </div>
                      <div className="grid grid-cols-2 gap-3 mt-1">
-                       {(combatUI.data.available || []).map((part, i) => (<button key={`a${i}`} onClick={() => handleSortClick(part, true, i)} disabled={!part} className={`p-3.5 sm:p-4 rounded-xl border-2 text-sm font-bold transition-transform leading-snug break-all ${part ? 'bg-gray-800 border-gray-600 hover:bg-gray-700 active:scale-90' : 'bg-transparent border-transparent text-transparent scale-90'}`}><RubyText text={part || '已填入'} showRuby={currentLv === 0} /></button>))}
+                       {(combatUI.data.available || []).map((part, i) => (<button key={`a${i}`} onClick={() => handleSortClick(part, true, i)} disabled={!part} className={`min-w-0 p-3.5 sm:p-4 rounded-xl border-2 text-sm font-bold touch-pan-y select-none transition-transform leading-snug break-all ${part ? 'bg-gray-800 border-gray-600 hover:bg-gray-700 active:scale-90' : 'bg-transparent border-transparent text-transparent scale-90'}`}><RubyText text={part || '已填入'} showRuby={currentLv === 0} /></button>))}
                      </div>
                    </div>
                  )}
                  {combatUI.type === 'type' && (
-                   <form onSubmit={handleTypeSubmit} className="flex flex-col gap-3.5 animate-in slide-in-from-bottom-4">
-                     <div className="bg-gray-900 p-4 rounded-lg border border-gray-700 flex flex-col gap-2.5 items-center">
-                       <div className="text-[11px] font-black tracking-wide text-amber-300 bg-amber-950/60 border border-amber-600/50 px-3 py-1 rounded-full">
+                   <form onSubmit={handleTypeSubmit} className="w-full min-w-0 flex flex-col gap-2.5 sm:gap-3.5 animate-in slide-in-from-bottom-4">
+                     <div className="w-full min-w-0 bg-gray-900 p-3 sm:p-4 rounded-lg border border-gray-700 flex flex-col gap-2 items-center">
+                       <div className="max-w-full text-center text-[11px] font-black tracking-wide text-amber-300 bg-amber-950/60 border border-amber-600/50 px-3 py-1 rounded-full">
                          ⚡ 語法活用填空：請只輸入【】內的正確日語
                        </div>
-                       <div className="text-center text-lg sm:text-xl font-bold leading-loose"><RubyText text={combatUI.data.prompt} showRuby={currentLv === 0} /></div>
+                       <div className="w-full text-center text-base sm:text-xl font-bold leading-loose break-words"><RubyText text={combatUI.data.prompt} showRuby={currentLv === 0} /></div>
                        {combatUI.data.hint && (
-                         <div className="text-center text-xs text-amber-200 font-bold bg-amber-950/40 border border-amber-700/50 rounded-lg px-3 py-1.5 w-full">
+                         <div className="w-full break-words text-center text-xs text-amber-200 font-bold bg-amber-950/40 border border-amber-700/50 rounded-lg px-3 py-1.5">
                            📌 考點提示：{combatUI.data.hint}
                          </div>
                        )}
@@ -2830,14 +3382,14 @@ export default function App() {
                          const plainAns = stripRuby(combatUI.data.correct);
                          const revealLen = Math.max(1, Math.ceil(plainAns.length / 2));
                          return (
-                           <div className="text-center text-xs text-cyan-200 font-black bg-cyan-950/70 border border-cyan-400/70 rounded-lg px-3 py-1.5 w-full">
+                           <div className="w-full break-words text-center text-xs text-cyan-200 font-black bg-cyan-950/70 border border-cyan-400/70 rounded-lg px-3 py-1.5">
                              👁️ 量子掃描解碼：{plainAns.slice(0, revealLen)}{'●'.repeat(Math.max(1, plainAns.length - revealLen))}（共 {plainAns.length} 字）
                            </div>
                          );
                        })()}
                        {combatUI.data.exampleZh && (
                          currentLv < 2 || showTranslationHint ? (
-                           <div className="text-center text-xs sm:text-sm text-cyan-300/90 font-bold border-t border-gray-800 pt-2 w-full">
+                           <div className="w-full break-words text-center text-xs sm:text-sm text-cyan-300/90 font-bold border-t border-gray-800 pt-2">
                              🎯 目標句意：{combatUI.data.exampleZh}
                            </div>
                          ) : (
@@ -2852,18 +3404,18 @@ export default function App() {
                        )}
                      </div>
                      {combatUI.data.base && (
-                       <div className="text-center text-xs text-cyan-400 font-bold">
+                       <div className="w-full break-words text-center text-xs text-cyan-400 font-bold">
                          💡 支援漢字或平假名輸入（轉換基準：<RubyText text={combatUI.data.base} showRuby={currentLv === 0} />）
                        </div>
                      )}
-                     <input type="text" value={combatUI.inputValue} onChange={e => setCombatUI(prev => ({ ...prev, inputValue: e.target.value }))} placeholder="輸入【】內的正確變化（漢字 / ひらがな）..." className="bg-gray-800 border-2 border-cyan-700 rounded-xl p-4 sm:p-5 text-center text-2xl focus:outline-none focus:border-cyan-400 focus:shadow-[0_0_15px_rgba(6,182,212,0.3)] w-full transition-all" autoFocus />
-                     <button type="submit" className="bg-cyan-700 text-white p-4 sm:p-5 rounded-xl font-black text-xl flex items-center justify-center gap-2 active:bg-cyan-600 active:scale-95 transition-transform shadow-lg"><FastForward /> 詠唱發射</button>
+                     <input type="text" size={1} value={combatUI.inputValue} onChange={e => setCombatUI(prev => ({ ...prev, inputValue: e.target.value }))} placeholder="輸入【】內的正確變化（漢字 / ひらがな）..." className="bg-gray-800 border-2 border-cyan-700 rounded-xl p-3.5 sm:p-5 text-center text-xl sm:text-2xl focus:outline-none focus:border-cyan-400 focus:shadow-[0_0_15px_rgba(6,182,212,0.3)] w-full min-w-0 max-w-full box-border transition-all" autoFocus />
+                     <button type="submit" onClick={(e) => { if (isBattleScrollGuarded()) e.preventDefault(); }} className="w-full touch-pan-y select-none bg-cyan-700 text-white p-3.5 sm:p-5 rounded-xl font-black text-lg sm:text-xl flex items-center justify-center gap-2 active:bg-cyan-600 active:scale-95 transition-transform shadow-lg"><FastForward /> 詠唱發射</button>
                    </form>
                  )}
                  {combatUI.type === 'mcq' && (
-                   <div className="flex flex-col h-full animate-in zoom-in-95">
-                     <div className="text-center text-lg font-bold mb-auto mt-4 px-4 bg-gray-900/50 p-4 rounded-lg leading-loose whitespace-pre-wrap"><RubyText text={combatUI.data.question} showRuby={currentLv === 0} /></div>
-                     <div className="grid grid-cols-1 gap-2 mt-4">
+                   <div className="flex-1 flex flex-col justify-between gap-3 w-full min-w-0 animate-in zoom-in-95">
+                     <div className="w-full min-w-0 text-center text-base sm:text-lg font-bold mt-2 px-3.5 py-3.5 bg-gray-900/50 rounded-lg leading-loose whitespace-pre-wrap break-words"><RubyText text={combatUI.data.question} showRuby={currentLv === 0} /></div>
+                     <div className="grid grid-cols-1 gap-2.5">
                        {combatUI.data.options.map((opt, idx) => {
                          const isElim = eliminatedOptions.includes(idx);
                          return (
@@ -2871,7 +3423,7 @@ export default function App() {
                              key={idx}
                              disabled={isElim}
                              onClick={() => handleMcqClick(idx)}
-                             className={`border-2 p-4 rounded-xl text-left transition-all font-bold leading-loose ${
+                             className={`w-full min-w-0 break-words touch-pan-y select-none border-2 p-3.5 sm:p-4 rounded-xl text-left transition-all font-bold leading-loose ${
                                isElim
                                  ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
                                  : 'bg-gray-800 border-cyan-900/50 hover:border-cyan-500 active:bg-cyan-900 active:scale-95'
@@ -2885,8 +3437,8 @@ export default function App() {
                    </div>
                  )}
                  {combatUI.type === 'potion' && (
-                   <div className="flex flex-col h-full animate-in zoom-in-95">
-                     <div className="mb-auto mt-4 px-4 bg-gray-900/50 p-4 rounded-lg border border-gray-800 flex flex-col gap-2">
+                   <div className="flex-1 flex flex-col justify-between gap-4 w-full min-w-0 animate-in zoom-in-95">
+                     <div className="w-full min-w-0 mt-4 px-4 bg-gray-900/50 p-4 rounded-lg border border-gray-800 flex flex-col gap-2 break-words">
                        <div className="text-center text-xl font-bold leading-loose"><RubyText text={combatUI.data.context} showRuby={false} /></div>
                        {combatUI.data.translation && (
                          <div className="text-center text-xs sm:text-sm text-cyan-300/90 font-bold border-t border-gray-800 pt-2">
@@ -2894,14 +3446,14 @@ export default function App() {
                          </div>
                        )}
                      </div>
-                     <div className="flex gap-4 mt-8">
-                       <button disabled={eliminatedOptions.includes(0)} onClick={() => handlePotionClick(0)} className={`flex-1 border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(0) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-red-900/40 border-red-500/50 active:bg-red-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[0]} showRuby={false} /></span></button>
-                       <button disabled={eliminatedOptions.includes(1)} onClick={() => handlePotionClick(1)} className={`flex-1 border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(1) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-blue-900/40 border-blue-500/50 active:bg-blue-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[1]} showRuby={false} /></span></button>
+                     <div className="flex gap-4 mt-4">
+                       <button disabled={eliminatedOptions.includes(0)} onClick={() => handlePotionClick(0)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(0) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-red-900/40 border-red-500/50 active:bg-red-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[0]} showRuby={false} /></span></button>
+                       <button disabled={eliminatedOptions.includes(1)} onClick={() => handlePotionClick(1)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(1) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-blue-900/40 border-blue-500/50 active:bg-blue-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[1]} showRuby={false} /></span></button>
                      </div>
                    </div>
                  )}
                  {combatUI.type === 'reading' && readingAnalysis && (
-                   <div className="flex flex-col gap-3 animate-in fade-in">
+                   <div className="w-full min-w-0 flex flex-col gap-2.5 animate-in fade-in">
                      {/* 已知單字解碼條 */}
                      <div className="bg-cyan-950/40 border border-cyan-800/60 p-2.5 rounded-xl flex flex-col gap-1.5">
                        <div className="flex justify-between items-center text-[11px] font-bold">
@@ -2920,7 +3472,7 @@ export default function App() {
                        )}
                      </div>
 
-                     <div className="bg-gray-900 border border-red-900/50 p-4 rounded-xl text-base text-gray-200 leading-[2.3] shadow-inner">
+                     <div className="w-full min-w-0 break-words bg-gray-900 border border-red-900/50 p-3.5 sm:p-4 rounded-xl text-[15px] sm:text-base text-gray-200 leading-[2.15] shadow-inner">
                        {tts.isSupported() && (
                          <button type="button" onClick={() => tts.speak(combatUI.data.text)} title="朗讀文章" className="float-right ml-2 mb-1 p-2 rounded-lg bg-gray-800 hover:bg-cyan-900 border border-cyan-700/50 text-cyan-300 flex items-center gap-1 text-xs font-bold active:scale-95 transition-transform">
                            <Volume2 size={14} /> 朗讀
@@ -2970,9 +3522,9 @@ export default function App() {
                        </div>
                      )}
 
-                     <div className="bg-gray-800 p-4 rounded-xl shadow-lg border border-gray-700">
-                       <p className="font-bold text-cyan-200 text-lg mb-4 leading-loose"><RubyText text={combatUI.data.questions[combatUI.readingStep].q} showRuby={false} /></p>
-                       <div className="flex flex-col gap-3">
+                     <div className="w-full min-w-0 bg-gray-800 p-3.5 sm:p-4 rounded-xl shadow-lg border border-gray-700">
+                       <p className="font-bold text-cyan-200 text-base sm:text-lg mb-3 leading-loose break-words"><RubyText text={combatUI.data.questions[combatUI.readingStep].q} showRuby={false} /></p>
+                       <div className="flex flex-col gap-2.5">
                          {combatUI.data.questions[combatUI.readingStep].options.map((opt, i) => {
                            const isElim = eliminatedOptions.includes(i);
                            return (
@@ -2980,7 +3532,7 @@ export default function App() {
                                key={i}
                                disabled={isElim}
                                onClick={() => handleReadingClick(i)}
-                               className={`p-4 rounded-xl border-2 text-left transition-transform font-bold leading-loose ${
+                               className={`w-full min-w-0 break-words touch-pan-y select-none p-3.5 sm:p-4 rounded-xl border-2 text-left transition-transform font-bold leading-loose ${
                                  isElim
                                    ? 'border-gray-800 bg-gray-950/60 text-gray-600 line-through opacity-35 cursor-not-allowed'
                                    : 'border-gray-600 bg-gray-900 hover:bg-gray-800 active:scale-95'
@@ -3047,7 +3599,7 @@ export default function App() {
              {/* 回饋彈窗 */}
              {feedback.show && (
               <div className="absolute inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-                <div className={`bg-gray-900 border-2 ${feedback.isWrong ? 'border-red-500 shadow-[0_0_50px_rgba(239,68,68,0.3)]' : 'border-green-500 shadow-[0_0_50px_rgba(34,197,94,0.3)]'} rounded-3xl w-full max-w-sm flex flex-col overflow-hidden max-h-[90vh]`}>
+                <div className={`bg-gray-900 border-2 ${feedback.isWrong ? 'border-red-500 shadow-[0_0_50px_rgba(239,68,68,0.3)]' : 'border-green-500 shadow-[0_0_50px_rgba(34,197,94,0.3)]'} rounded-3xl w-full max-w-sm flex flex-col overflow-hidden max-h-full`}>
                   <div className={`${feedback.isWrong ? 'bg-red-950 border-red-900' : 'bg-green-950 border-green-900'} p-6 border-b text-center shrink-0 flex flex-col items-center`}>
                     {feedback.isWrong ? (
                       <AlertTriangle className="text-red-500 mb-2 animate-pulse" size={40} />
@@ -3058,7 +3610,7 @@ export default function App() {
                       {feedback.isWrong ? `防線突破！護盾 -${feedback.damageTaken}` : (feedback.isReviewOnly ? '上一題快速複習' : '解析成功！')}
                     </h3>
                   </div>
-                  <div className="p-6 flex flex-col gap-5 overflow-y-auto whitespace-pre-wrap">
+                  <div className="p-5 sm:p-6 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y space-y-4 whitespace-pre-wrap">
                     {feedback.correct && (
                       <div>
                         <div className="flex items-center justify-between mb-2">
@@ -3134,9 +3686,9 @@ export default function App() {
               <button onClick={() => setShopTab('history')} className={`flex-1 p-4 text-base font-bold flex justify-center gap-2 transition-colors ${shopTab === 'history' ? 'bg-gray-800 text-orange-400 border-b-2 border-orange-400' : 'text-gray-500'}`}><History size={20}/> 紀錄</button>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col relative">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 flex flex-col relative">
               {shopTab === 'gacha' && (
-                <div className="flex flex-col h-full gap-6 pb-4">
+                <div className="flex flex-col gap-6 pb-6 shrink-0">
 
                   {/* 輪替卡池橫幅選擇 */}
                   <div className="flex gap-2 overflow-x-auto pb-1 shrink-0">
@@ -3152,13 +3704,17 @@ export default function App() {
                   </div>
 
                   {/* 虛擬卡池 */}
-                  <div className="bg-gray-900/60 p-5 rounded-3xl border border-blue-900/40 shadow-inner flex flex-col gap-3">
-                    <div className="flex justify-between items-center">
-                      <div>
-                        <h3 className="text-blue-200 font-black text-base">{BANNER_THEMES[activeBannerIdx].name}</h3>
-                        <p className="text-[11px] text-gray-400">{BANNER_THEMES[activeBannerIdx].desc}</p>
-                      </div>
-                      <button onClick={() => setShowCoreShop(true)} className="text-xs bg-rose-950 text-rose-300 border border-rose-700 px-2 py-1 rounded-full font-bold flex items-center gap-1 hover:bg-rose-900 shrink-0">
+                  <div className="bg-gray-900/70 p-4 rounded-3xl border border-blue-900/50 shadow-inner flex flex-col gap-3">
+                    <ShopBannerHero
+                      theme={BANNER_THEMES[activeBannerIdx]}
+                      ownedIds={new Set((playerData.inventory || []).map(i => i?.id).filter(Boolean))}
+                    />
+
+                    <div className="flex justify-between items-center gap-2">
+                      <button onClick={() => setShowGachaDetails('virtual')} className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 font-bold">
+                        <Search size={13}/> 查看機率與內容物
+                      </button>
+                      <button onClick={() => setShowCoreShop(true)} className="text-xs bg-rose-950 text-rose-300 border border-rose-700 px-2.5 py-1 rounded-full font-bold flex items-center gap-1 hover:bg-rose-900 shrink-0">
                         <Hexagon size={12} /> 天井兌換所
                       </button>
                     </div>
@@ -3178,11 +3734,18 @@ export default function App() {
                       </div>
                     </div>
 
-                    <button onClick={() => setShowGachaDetails('virtual')} className="flex items-center justify-center gap-1 text-xs text-blue-400 hover:text-blue-300">
-                      <Search size={14}/> 查看內容物、機率與保底說明
-                    </button>
+                    {(playerData.gachaTickets || 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => executeGacha('virtual', 1, true)}
+                        disabled={gachaState.status !== 'idle'}
+                        className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-rose-500 text-black font-black text-sm flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(251,191,36,0.55)] active:scale-95 transition-transform holo-foil"
+                      >
+                        <Ticket size={16} /> 使用免費單抽券解析（持有 {playerData.gachaTickets} 張・0 G）
+                      </button>
+                    )}
 
-                    <div className="grid grid-cols-2 gap-3 mt-1">
+                    <div className="grid grid-cols-2 gap-3 mt-0.5">
                       <button onClick={() => executeGacha('virtual', 1)} disabled={gachaState.status !== 'idle'} className="bg-blue-700 hover:bg-blue-600 text-white font-black p-4 rounded-xl active:scale-95 flex flex-col items-center gap-1">
                         <span>單次解析</span>
                         <span className="text-xs font-normal bg-black/30 px-3 py-0.5 rounded-full">300 G</span>

@@ -300,6 +300,89 @@ export const BattleVFXCanvas = forwardRef(function BattleVFXCanvas({ ambientThem
           decay: 0.012 + Math.random() * 0.01
         });
       }
+    },
+
+    triggerLimitBreak(themeKey = 'default') {
+      const { w, h } = getSize();
+      const cx = w * 0.5;
+      const cy = h * 0.36;
+      const palettes = {
+        sakura: ['#f472b6', '#fbcfe8', '#ffffff', '#fb7185'],
+        cyber: ['#22d3ee', '#34d399', '#ffffff', '#38bdf8'],
+        shachiku: ['#f59e0b', '#fde047', '#ffffff', '#fb923c'],
+        izakaya: ['#fde047', '#fb923c', '#ffffff', '#f43f5e'],
+        chuuni: ['#d946ef', '#a855f7', '#f43f5e', '#ffffff'],
+        mythic: ['#f43f5e', '#c084fc', '#22d3ee', '#fde047'],
+        default: ['#22d3ee', '#fbbf24', '#f43f5e', '#ffffff']
+      };
+      const cols = palettes[themeKey] || palettes.default;
+
+      // Triple intersecting mega slashes
+      [-0.55, 0.55, 0].forEach((ang, idx) => {
+        slashesRef.current.push({
+          cx, cy,
+          angle: ang,
+          length: Math.max(w, 400) * 1.35,
+          width: 16 - idx * 2,
+          color: cols[idx % cols.length],
+          glow: '#ffffff',
+          life: 1,
+          decay: 0.026
+        });
+      });
+
+      // Concentric shockwaves
+      [0, 1, 2].forEach((idx) => {
+        ringsRef.current.push({
+          cx, cy,
+          r: 14 + idx * 14,
+          maxR: Math.max(w, h) * (0.65 - idx * 0.12),
+          color: cols[idx % cols.length],
+          lineWidth: 7 - idx * 1.5,
+          life: 1,
+          decay: 0.022 + idx * 0.005
+        });
+      });
+
+      // 6 radial lightning bolts
+      for (let b = 0; b < 6; b++) {
+        const pts = [];
+        const angle = (Math.PI * 2 * b) / 6 + Math.random() * 0.3;
+        const dist = 160 + Math.random() * 90;
+        for (let s = 0; s <= 7; s++) {
+          const t = s / 7;
+          const jitter = s === 0 || s === 7 ? 0 : (Math.random() - 0.5) * 34;
+          pts.push({
+            x: cx + Math.cos(angle) * dist * t + Math.cos(angle + Math.PI / 2) * jitter,
+            y: cy + Math.sin(angle) * dist * t + Math.sin(angle + Math.PI / 2) * jitter
+          });
+        }
+        boltsRef.current.push({ pts, color: cols[b % cols.length], life: 1, decay: 0.045 });
+      }
+
+      // 90 nova particles
+      const isSakura = themeKey === 'sakura';
+      for (let i = 0; i < 90; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 3.5 + Math.random() * 13;
+        particlesRef.current.push({
+          x: cx + (Math.random() - 0.5) * 30,
+          y: cy + (Math.random() - 0.5) * 30,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 1.5,
+          size: isSakura ? (5 + Math.random() * 6) : (3 + Math.random() * 5.5),
+          color: cols[i % cols.length],
+          shape: isSakura ? 'petal' : (i % 3 === 0 ? 'shard' : 'spark'),
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 0.3,
+          gravity: isSakura ? 0.05 : 0.1,
+          drag: 0.955,
+          life: 1,
+          decay: 0.011 + Math.random() * 0.01,
+          swirl: themeKey === 'mythic' ? 0.08 : 0,
+          cx, cy
+        });
+      }
     }
   }));
 
