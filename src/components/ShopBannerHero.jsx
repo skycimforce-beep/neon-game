@@ -62,7 +62,7 @@ export const ShopBannerHero = ({ theme, ownedIds = new Set() }) => {
     : VIRTUAL_GACHA_POOL.filter((i) => i.rarity === 'UR').slice(0, 3);
 
   return (
-    <div className={`relative overflow-hidden rounded-2xl border-2 ${style.border} bg-gradient-to-br ${style.bg} p-4 shadow-xl holo-foil`}>
+    <div className={`relative shrink-0 overflow-hidden rounded-2xl border-2 ${style.border} bg-gradient-to-br ${style.bg} p-4 shadow-xl holo-foil`}>
       {/* Ambient spotlight */}
       <div
         className="absolute -right-6 -top-6 w-40 h-40 rounded-full blur-2xl pointer-events-none opacity-80"

@@ -75,9 +75,9 @@ export const BattleReportModal = ({ report, onClose }) => {
   const speedDiff = prevAvgSpeed > 0 && avgSpeed > 0 ? (prevAvgSpeed - avgSpeed) : 0;
 
   return (
-    <div className="absolute inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div className="bg-gray-900 border-2 border-cyan-500/70 rounded-3xl w-full max-w-sm max-h-[90vh] flex flex-col overflow-hidden shadow-[0_0_60px_rgba(6,182,212,0.4)]">
-        <div className="bg-gradient-to-r from-cyan-950 via-gray-900 to-blue-950 p-5 border-b border-cyan-800/60 flex items-center justify-between shrink-0">
+    <div className="absolute inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
+      <div className="bg-gray-900 border-2 border-cyan-500/70 rounded-3xl w-full max-w-sm max-h-full flex flex-col overflow-hidden shadow-[0_0_60px_rgba(6,182,212,0.4)]">
+        <div className="bg-gradient-to-r from-cyan-950 via-gray-900 to-blue-950 p-4 sm:p-5 border-b border-cyan-800/60 flex items-center justify-between shrink-0">
           <div>
             <div className="text-xs font-bold text-cyan-400 flex items-center gap-1">
               <Brain size={14} /> 本場學習吸收報告
@@ -97,7 +97,7 @@ export const BattleReportModal = ({ report, onClose }) => {
           </div>
         </div>
 
-        <div className="p-4 flex-1 min-h-0 overflow-y-auto flex flex-col gap-3">
+        <div className="p-4 pb-5 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y space-y-3">
           {/* RANK UP Celebration Banner */}
           {isRankUp && rankInfo && (
             <div className="bg-gradient-to-r from-amber-950/90 via-rose-950/80 to-purple-950/90 border-2 border-amber-400 p-3 rounded-2xl flex items-center gap-3 shadow-[0_0_25px_rgba(251,191,36,0.45)] holo-foil">
@@ -177,8 +177,8 @@ export const BattleReportModal = ({ report, onClose }) => {
                 {newAchievements.map((a) => (
                   <div key={a.id} className="bg-black/40 border border-amber-500/30 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-black text-white truncate">{a.title}</div>
-                      <div className="text-[10px] text-amber-200/80 truncate">{a.desc}</div>
+                      <div className="text-xs font-black text-white leading-snug break-words">{a.title}</div>
+                      <div className="text-[10px] text-amber-200/80 leading-snug break-words">{a.desc}</div>
                     </div>
                     <span className="text-[10px] font-black text-yellow-300 shrink-0">
                       +{a.rewardGold}G{a.rewardCores ? ` +${a.rewardCores}核` : ''}
@@ -220,8 +220,8 @@ export const BattleReportModal = ({ report, onClose }) => {
               </div>
               <div className="flex flex-col gap-1">
                 {nemesisSlain.map((n, idx) => (
-                  <div key={idx} className="text-xs text-white bg-black/30 px-2.5 py-1.5 rounded-lg flex items-center justify-between">
-                    <span className="font-bold truncate"><RubyText text={n.label} showRuby={false} /></span>
+                  <div key={idx} className="text-xs text-white bg-black/30 px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2">
+                    <span className="font-bold break-words min-w-0"><RubyText text={n.label} showRuby={false} /></span>
                     <span className="text-[10px] text-rose-300 font-black shrink-0 ml-2">弱點突破 +30G</span>
                   </div>
                 ))}
@@ -237,7 +237,7 @@ export const BattleReportModal = ({ report, onClose }) => {
             {levelUps.length === 0 ? (
               <div className="text-xs text-gray-500">持續複習中，每一題都在強化長期記憶！</div>
             ) : (
-              <div className="flex flex-col gap-1.5 max-h-40 overflow-y-auto pr-1">
+              <div className="flex flex-col gap-1.5">
                 {levelUps.map((u, idx) => (
                   <div key={idx} className="flex items-center justify-between gap-2 text-xs bg-gray-900 px-2.5 py-1.5 rounded-lg border border-gray-800">
                     <span className="text-gray-200 font-bold truncate"><RubyText text={u.label} showRuby={false} /></span>
@@ -255,7 +255,7 @@ export const BattleReportModal = ({ report, onClose }) => {
           </div>
         </div>
 
-        <div className="p-4 border-t border-gray-800 bg-gray-950 shrink-0">
+        <div className="p-3.5 sm:p-4 border-t border-gray-800 bg-gray-950 shrink-0">
           <button
             onClick={onClose}
             className="w-full bg-gradient-to-r from-cyan-700 to-blue-700 hover:from-cyan-600 hover:to-blue-600 text-white font-black text-base py-3.5 rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform shadow-[0_0_20px_rgba(6,182,212,0.3)]"

@@ -333,6 +333,66 @@ export default function App() {
     };
   }, [bgmEnabled, screen, combo, waveState.currentWave, waveState.mode]);
 
+  // Battle scroll-guard refs & question-change scroll reset (anti-misclick on touch scroll)
+  const battleScrollRef = useRef(null);
+  const battleTouchStartRef = useRef({ x: 0, y: 0 });
+  const battleTouchMovedRef = useRef(false);
+  const battleLastScrollAtRef = useRef(0);
+  const isProgrammaticBattleScrollRef = useRef(false);
+  const battleTouchResetTimerRef = useRef(null);
+
+  const isBattleScrollGuarded = () =>
+    battleTouchMovedRef.current || (performance.now() - battleLastScrollAtRef.current < 260);
+
+  const handleBattleTouchStart = (e) => {
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    if (battleTouchResetTimerRef.current) {
+      clearTimeout(battleTouchResetTimerRef.current);
+      battleTouchResetTimerRef.current = null;
+    }
+    battleTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    battleTouchMovedRef.current = false;
+  };
+
+  const handleBattleTouchMove = (e) => {
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    const dx = Math.abs(touch.clientX - battleTouchStartRef.current.x);
+    const dy = Math.abs(touch.clientY - battleTouchStartRef.current.y);
+    if (dx > 8 || dy > 8) {
+      battleTouchMovedRef.current = true;
+      battleLastScrollAtRef.current = performance.now();
+    }
+  };
+
+  const handleBattleTouchEnd = () => {
+    if (battleTouchMovedRef.current) {
+      battleLastScrollAtRef.current = performance.now();
+      if (battleTouchResetTimerRef.current) clearTimeout(battleTouchResetTimerRef.current);
+      battleTouchResetTimerRef.current = setTimeout(() => {
+        battleTouchResetTimerRef.current = null;
+        battleTouchMovedRef.current = false;
+      }, 80);
+    }
+  };
+
+  const handleBattleScroll = () => {
+    if (isProgrammaticBattleScrollRef.current) return;
+    battleLastScrollAtRef.current = performance.now();
+  };
+
+  useEffect(() => {
+    if (screen !== 'battle' || !battleScrollRef.current) return;
+    isProgrammaticBattleScrollRef.current = true;
+    battleScrollRef.current.scrollTop = 0;
+    battleScrollRef.current.scrollLeft = 0;
+    const rafId = requestAnimationFrame(() => {
+      isProgrammaticBattleScrollRef.current = false;
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [screen, combatUI.data?.id, combatUI.readingStep]);
+
   const showToast = (message, type = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ visible: true, message, type });
@@ -1776,7 +1836,7 @@ export default function App() {
   };
 
   const handleVocabClick = (opt) => {
-    if (!combatUI.data) return;
+    if (!combatUI.data || isBattleScrollGuarded()) return;
     const isMeaningMode = combatUI.data.vocabMode === 'meaning';
     const expected = isMeaningMode ? combatUI.data.usage : combatUI.data.answers[0];
     const correctDisplay = isMeaningMode ? `${combatUI.data.answers[0]}（${combatUI.data.usage}）` : combatUI.data.answers[0];
@@ -1789,7 +1849,7 @@ export default function App() {
     });
   };
   const handleSortClick = (word, isAvailable, index) => {
-    if (!combatUI.data || isAnsweringRef.current) return;
+    if (!combatUI.data || isAnsweringRef.current || isBattleScrollGuarded()) return;
     let newSlots = [...combatUI.slots], newAvailable = [...combatUI.data.available];
     if (isAvailable) {
       const emptyIdx = newSlots.findIndex(s => s === null); if (emptyIdx === -1) return;
@@ -1840,7 +1900,7 @@ export default function App() {
     processAnswer(isCorrect, 0, { q: combatUI.data.prompt, a: correctLabel, exp: combatUI.data.translation, example: combatUI.data.example, exampleZh: combatUI.data.exampleZh });
   };
   const handlePotionClick = (idx) => {
-    if (!combatUI.data) return;
+    if (!combatUI.data || isBattleScrollGuarded()) return;
     const correctOpt = combatUI.data.options[combatUI.data.correct];
     const fullSentence = combatUI.data.context.includes('___')
       ? combatUI.data.context.replace('___', correctOpt)
@@ -1854,12 +1914,12 @@ export default function App() {
     });
   };
   const handleMcqClick = (idx) => {
-    if (!combatUI.data) return;
+    if (!combatUI.data || isBattleScrollGuarded()) return;
     processAnswer(idx === combatUI.data.correct, 0, { q: combatUI.data.question, a: combatUI.data.options[combatUI.data.correct], exp: combatUI.data.explanation, example: combatUI.data.example, exampleZh: combatUI.data.exampleZh });
   };
 
   const handleReadingClick = (idx) => {
-    if(!combatUI.data || !combatUI.data.questions || isAnsweringRef.current) return;
+    if(!combatUI.data || !combatUI.data.questions || isAnsweringRef.current || isBattleScrollGuarded()) return;
     const qData = combatUI.data.questions[combatUI.readingStep];
 
     const optionsText = qData.optionTranslations && qData.optionTranslations.length > 0
@@ -2289,7 +2349,7 @@ export default function App() {
   };
 
   return (
-    <div className={`h-screen h-[100dvh] min-h-screen bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50'} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''}`}>
+    <div className={`h-[100dvh] max-h-[100dvh] w-full bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50'} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''}`}>
 
       {/* Cyber Atmosphere Layers */}
       <div className={`absolute inset-0 pointer-events-none z-0 ${isFeverActive ? 'cyber-grid-fever' : 'cyber-grid-bg'}`} />
@@ -2448,7 +2508,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 min-h-0 overflow-y-auto flex flex-col relative">
+      <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col relative">
         {screen === 'login' && (
           <LoginScreen onLogin={handleLoginSuccess} />
         )}
@@ -2998,9 +3058,14 @@ export default function App() {
            const tier = isNonPotion ? getQuestionTier(combatUI.data.id) : null;
            const isNemesis = isNonPotion && currentFailCnt >= 2 && currentLv === 0;
            const readingAnalysis = combatUI.type === 'reading' ? analyzeReadingPassage(combatUI.data.text, masteryObj) : null;
+           const isLongQuestion =
+             combatUI.type === 'reading' ||
+             (combatUI.type === 'type' && stripRuby(combatUI.data.prompt || '').length >= 22) ||
+             (combatUI.type === 'mcq' && stripRuby(combatUI.data.question || '').length >= 28) ||
+             (combatUI.type === 'sort' && stripRuby(combatUI.data.context || '').length >= 24);
 
            return (
-           <div className="flex-1 min-h-0 flex flex-col p-4 relative overflow-hidden">
+           <div className="flex-1 min-h-0 flex flex-col p-3 sm:p-4 relative overflow-hidden">
              <div className="flex justify-between items-center text-xs text-gray-500 mb-2 bg-gray-900/90 backdrop-blur-sm px-3 py-2 rounded-full border border-gray-800 shadow-sm z-10 shrink-0 gap-2">
                <div className="flex items-center gap-2 min-w-0">
                  {waveState.mode === 'blitz' ? (
@@ -3134,11 +3199,19 @@ export default function App() {
                </div>
              )}
 
-             <div className={`flex-1 min-h-0 overflow-y-auto flex flex-col transition-opacity duration-200 ${isPaused || feedback.show ? 'opacity-20 pointer-events-none' : 'opacity-100'}`}>
-               <div className={`relative shrink-0 flex flex-col items-center justify-center ${combatUI.type === 'reading' ? 'py-1 mb-2' : 'my-auto min-h-[165px]'}`}>
+             <div
+               ref={battleScrollRef}
+               onScroll={handleBattleScroll}
+               onTouchStart={handleBattleTouchStart}
+               onTouchMove={handleBattleTouchMove}
+               onTouchEnd={handleBattleTouchEnd}
+               onTouchCancel={handleBattleTouchEnd}
+               className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y flex flex-col transition-opacity duration-200 ${isPaused || feedback.show ? 'opacity-20 pointer-events-none' : 'opacity-100'}`}
+             >
+               <div className={`relative w-full overflow-hidden shrink-0 flex flex-col items-center justify-center ${isLongQuestion ? 'py-0.5 mb-1.5' : 'my-auto min-h-[156px]'}`}>
                  <div className="absolute top-11 right-1 flex flex-col items-end z-20 pointer-events-none transition-all duration-300">
                    {combo > 1 && (
-                     <div className={`font-black font-cyber italic transition-all duration-200 flex flex-col items-end ${getComboStyle()}`}>
+                     <div className={`font-black font-cyber italic origin-right transition-all duration-200 flex flex-col items-end ${getComboStyle()}`}>
                        <div><span className="text-3xl">{combo}</span> <span className="text-sm">COMBO</span></div>
                        {isFeverActive && <span className="text-[9px] tracking-widest bg-amber-400 text-black px-1.5 py-0.5 rounded font-black -mt-1">OVERDRIVE</span>}
                      </div>
@@ -3168,20 +3241,21 @@ export default function App() {
                        isHealed={combatFx === 'heal'}
                        damageNumbers={damageNumbers}
                        vfxOverlay={renderVFX()}
+                       compact={isLongQuestion}
                      />
                    );
                  })()}
 
-                 {equippedSkin?.battleQuip && !combatUI.isGolden && (
+                 {equippedSkin?.battleQuip && !combatUI.isGolden && !isLongQuestion && (
                    <div className="mt-1 px-3 py-1 rounded-full bg-gray-900/90 border border-cyan-800/50 text-[11px] text-cyan-200/90 font-bold text-center max-w-[90%] z-10">
                      {equippedSkin.battleQuip}
                    </div>
                  )}
                </div>
 
-               <div className={`flex-1 flex flex-col gap-4 pb-3 transition-opacity duration-150 ${isAnswering ? 'pointer-events-none opacity-70' : ''} ${combatUI.type === 'reading' ? 'justify-start' : 'justify-end'}`}>
+               <div className={`grow shrink-0 w-full min-w-0 flex flex-col gap-3 pb-3 transition-opacity duration-150 ${isAnswering ? 'pointer-events-none opacity-70' : ''} ${isLongQuestion ? 'justify-start' : 'justify-end'}`}>
                  {combatUI.type === 'vocab' && (
-                   <div className="animate-in slide-in-from-bottom-4">
+                   <div className="w-full min-w-0 animate-in slide-in-from-bottom-4">
                      <div className="text-center text-xs font-bold text-cyan-400 tracking-wider mb-1">
                        {combatUI.data.vocabMode === 'meaning' ? '📖 請選擇正確中文意思' : '🔤 請選擇正確讀音'}
                      </div>
@@ -3192,7 +3266,7 @@ export default function App() {
                            ? 'text-2xl sm:text-3xl tracking-wider'
                            : (chLen >= 4 ? 'text-3xl sm:text-4xl tracking-wider' : 'text-5xl tracking-widest');
                          return (
-                           <div className={`text-center font-black drop-shadow-[0_0_10px_rgba(255,255,255,0.2)] leading-loose ${vocabSizeClass}`}>
+                           <div className={`text-center font-black drop-shadow-[0_0_10px_rgba(255,255,255,0.2)] leading-loose break-words max-w-full ${vocabSizeClass}`}>
                              <RubyText text={combatUI.data.ch} showRuby={false} />
                            </div>
                          );
@@ -3212,9 +3286,9 @@ export default function App() {
                              className="text-[11px] font-bold text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-700/60 px-3 py-1 rounded-full flex items-center gap-1.5 active:scale-95 transition-all max-w-full"
                            >
                              {combatUI.data.vocabMode === 'reading' && combatUI.data.answers?.[0] ? (
-                               <span>💡 輔助提示：讀音共 {combatUI.data.answers[0].length} 個假名</span>
+                               <span className="truncate min-w-0">💡 輔助提示：讀音共 {combatUI.data.answers[0].length} 個假名</span>
                              ) : (
-                               <span className="truncate">
+                               <span className="truncate min-w-0">
                                  💡 語境線索：{combatUI.data.example ? <RubyText text={combatUI.data.example} showRuby={true} /> : '請依假名辨識詞意'}
                                </span>
                              )}
@@ -3244,7 +3318,7 @@ export default function App() {
                              key={i}
                              disabled={isElim}
                              onClick={() => handleVocabClick(opt)}
-                             className={`border-2 p-4 sm:p-5 rounded-xl transition-all font-bold ${
+                             className={`min-w-0 break-words touch-pan-y select-none border-2 p-4 sm:p-5 rounded-xl transition-all font-bold ${
                                isElim
                                  ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
                                  : 'bg-gray-800 border-cyan-900 hover:border-cyan-500 active:bg-cyan-900 active:scale-95'
@@ -3258,10 +3332,10 @@ export default function App() {
                    </div>
                  )}
                  {combatUI.type === 'sort' && (
-                   <div className="flex flex-col gap-4 animate-in slide-in-from-bottom-4">
-                     <div className="flex flex-col items-center justify-center gap-1.5 bg-gray-900/50 p-3 rounded-lg border border-gray-800">
-                       <div className="flex items-center justify-center gap-2">
-                         <div className="text-center text-gray-200 text-lg sm:text-xl font-bold leading-loose"><RubyText text={combatUI.data.context} showRuby={currentLv === 0} /></div>
+                   <div className="w-full min-w-0 flex flex-col gap-3.5 animate-in slide-in-from-bottom-4">
+                     <div className="w-full min-w-0 flex flex-col items-center justify-center gap-1.5 bg-gray-900/50 p-3 rounded-lg border border-gray-800">
+                       <div className="w-full min-w-0 flex items-center justify-center gap-2">
+                         <div className="min-w-0 break-words text-center text-gray-200 text-lg sm:text-xl font-bold leading-loose"><RubyText text={combatUI.data.context} showRuby={currentLv === 0} /></div>
                          {tts.isSupported() && (
                            <button type="button" onClick={() => tts.speak(combatUI.data.context)} title="朗讀題幹" className="p-2 rounded-full bg-gray-800 hover:bg-cyan-900 border border-cyan-700/50 text-cyan-300 active:scale-90 transition-transform shrink-0">
                              <Volume2 size={16} />
@@ -3270,7 +3344,7 @@ export default function App() {
                        </div>
                        {combatUI.data.translation && (
                          currentLv < 2 || showTranslationHint ? (
-                           <div className="text-xs sm:text-sm text-cyan-300/90 font-bold text-center">
+                           <div className="w-full break-words text-xs sm:text-sm text-cyan-300/90 font-bold text-center">
                              🎯 句意：{combatUI.data.translation}
                            </div>
                          ) : (
@@ -3285,22 +3359,22 @@ export default function App() {
                        )}
                      </div>
                      <div className="flex justify-center gap-1.5 sm:gap-2">
-                       {combatUI.slots.map((slot, i) => (<button key={`s${i}`} onClick={() => handleSortClick(slot, false, i)} className={`flex-1 min-w-0 min-h-[4rem] px-1.5 py-1 rounded-lg border-2 flex items-center justify-center text-xs sm:text-sm text-center break-all transition-all leading-snug ${slot ? 'bg-cyan-900 border-cyan-400 text-white font-bold scale-[1.02]' : 'border-dashed border-gray-600 bg-gray-900'}`}><RubyText text={slot} showRuby={currentLv === 0}/></button>))}
+                       {combatUI.slots.map((slot, i) => (<button key={`s${i}`} onClick={() => handleSortClick(slot, false, i)} className={`flex-1 min-w-0 min-h-[4rem] px-1.5 py-1 rounded-lg border-2 flex items-center justify-center text-xs sm:text-sm text-center break-all touch-pan-y select-none transition-all leading-snug ${slot ? 'bg-cyan-900 border-cyan-400 text-white font-bold scale-[1.02]' : 'border-dashed border-gray-600 bg-gray-900'}`}><RubyText text={slot} showRuby={currentLv === 0}/></button>))}
                      </div>
                      <div className="grid grid-cols-2 gap-3 mt-1">
-                       {(combatUI.data.available || []).map((part, i) => (<button key={`a${i}`} onClick={() => handleSortClick(part, true, i)} disabled={!part} className={`p-3.5 sm:p-4 rounded-xl border-2 text-sm font-bold transition-transform leading-snug break-all ${part ? 'bg-gray-800 border-gray-600 hover:bg-gray-700 active:scale-90' : 'bg-transparent border-transparent text-transparent scale-90'}`}><RubyText text={part || '已填入'} showRuby={currentLv === 0} /></button>))}
+                       {(combatUI.data.available || []).map((part, i) => (<button key={`a${i}`} onClick={() => handleSortClick(part, true, i)} disabled={!part} className={`min-w-0 p-3.5 sm:p-4 rounded-xl border-2 text-sm font-bold touch-pan-y select-none transition-transform leading-snug break-all ${part ? 'bg-gray-800 border-gray-600 hover:bg-gray-700 active:scale-90' : 'bg-transparent border-transparent text-transparent scale-90'}`}><RubyText text={part || '已填入'} showRuby={currentLv === 0} /></button>))}
                      </div>
                    </div>
                  )}
                  {combatUI.type === 'type' && (
-                   <form onSubmit={handleTypeSubmit} className="flex flex-col gap-3.5 animate-in slide-in-from-bottom-4">
-                     <div className="bg-gray-900 p-4 rounded-lg border border-gray-700 flex flex-col gap-2.5 items-center">
-                       <div className="text-[11px] font-black tracking-wide text-amber-300 bg-amber-950/60 border border-amber-600/50 px-3 py-1 rounded-full">
+                   <form onSubmit={handleTypeSubmit} className="w-full min-w-0 flex flex-col gap-2.5 sm:gap-3.5 animate-in slide-in-from-bottom-4">
+                     <div className="w-full min-w-0 bg-gray-900 p-3 sm:p-4 rounded-lg border border-gray-700 flex flex-col gap-2 items-center">
+                       <div className="max-w-full text-center text-[11px] font-black tracking-wide text-amber-300 bg-amber-950/60 border border-amber-600/50 px-3 py-1 rounded-full">
                          ⚡ 語法活用填空：請只輸入【】內的正確日語
                        </div>
-                       <div className="text-center text-lg sm:text-xl font-bold leading-loose"><RubyText text={combatUI.data.prompt} showRuby={currentLv === 0} /></div>
+                       <div className="w-full text-center text-base sm:text-xl font-bold leading-loose break-words"><RubyText text={combatUI.data.prompt} showRuby={currentLv === 0} /></div>
                        {combatUI.data.hint && (
-                         <div className="text-center text-xs text-amber-200 font-bold bg-amber-950/40 border border-amber-700/50 rounded-lg px-3 py-1.5 w-full">
+                         <div className="w-full break-words text-center text-xs text-amber-200 font-bold bg-amber-950/40 border border-amber-700/50 rounded-lg px-3 py-1.5">
                            📌 考點提示：{combatUI.data.hint}
                          </div>
                        )}
@@ -3308,14 +3382,14 @@ export default function App() {
                          const plainAns = stripRuby(combatUI.data.correct);
                          const revealLen = Math.max(1, Math.ceil(plainAns.length / 2));
                          return (
-                           <div className="text-center text-xs text-cyan-200 font-black bg-cyan-950/70 border border-cyan-400/70 rounded-lg px-3 py-1.5 w-full">
+                           <div className="w-full break-words text-center text-xs text-cyan-200 font-black bg-cyan-950/70 border border-cyan-400/70 rounded-lg px-3 py-1.5">
                              👁️ 量子掃描解碼：{plainAns.slice(0, revealLen)}{'●'.repeat(Math.max(1, plainAns.length - revealLen))}（共 {plainAns.length} 字）
                            </div>
                          );
                        })()}
                        {combatUI.data.exampleZh && (
                          currentLv < 2 || showTranslationHint ? (
-                           <div className="text-center text-xs sm:text-sm text-cyan-300/90 font-bold border-t border-gray-800 pt-2 w-full">
+                           <div className="w-full break-words text-center text-xs sm:text-sm text-cyan-300/90 font-bold border-t border-gray-800 pt-2">
                              🎯 目標句意：{combatUI.data.exampleZh}
                            </div>
                          ) : (
@@ -3330,18 +3404,18 @@ export default function App() {
                        )}
                      </div>
                      {combatUI.data.base && (
-                       <div className="text-center text-xs text-cyan-400 font-bold">
+                       <div className="w-full break-words text-center text-xs text-cyan-400 font-bold">
                          💡 支援漢字或平假名輸入（轉換基準：<RubyText text={combatUI.data.base} showRuby={currentLv === 0} />）
                        </div>
                      )}
-                     <input type="text" value={combatUI.inputValue} onChange={e => setCombatUI(prev => ({ ...prev, inputValue: e.target.value }))} placeholder="輸入【】內的正確變化（漢字 / ひらがな）..." className="bg-gray-800 border-2 border-cyan-700 rounded-xl p-4 sm:p-5 text-center text-2xl focus:outline-none focus:border-cyan-400 focus:shadow-[0_0_15px_rgba(6,182,212,0.3)] w-full transition-all" autoFocus />
-                     <button type="submit" className="bg-cyan-700 text-white p-4 sm:p-5 rounded-xl font-black text-xl flex items-center justify-center gap-2 active:bg-cyan-600 active:scale-95 transition-transform shadow-lg"><FastForward /> 詠唱發射</button>
+                     <input type="text" size={1} value={combatUI.inputValue} onChange={e => setCombatUI(prev => ({ ...prev, inputValue: e.target.value }))} placeholder="輸入【】內的正確變化（漢字 / ひらがな）..." className="bg-gray-800 border-2 border-cyan-700 rounded-xl p-3.5 sm:p-5 text-center text-xl sm:text-2xl focus:outline-none focus:border-cyan-400 focus:shadow-[0_0_15px_rgba(6,182,212,0.3)] w-full min-w-0 max-w-full box-border transition-all" autoFocus />
+                     <button type="submit" onClick={(e) => { if (isBattleScrollGuarded()) e.preventDefault(); }} className="w-full touch-pan-y select-none bg-cyan-700 text-white p-3.5 sm:p-5 rounded-xl font-black text-lg sm:text-xl flex items-center justify-center gap-2 active:bg-cyan-600 active:scale-95 transition-transform shadow-lg"><FastForward /> 詠唱發射</button>
                    </form>
                  )}
                  {combatUI.type === 'mcq' && (
-                   <div className="flex flex-col h-full animate-in zoom-in-95">
-                     <div className="text-center text-lg font-bold mb-auto mt-4 px-4 bg-gray-900/50 p-4 rounded-lg leading-loose whitespace-pre-wrap"><RubyText text={combatUI.data.question} showRuby={currentLv === 0} /></div>
-                     <div className="grid grid-cols-1 gap-2 mt-4">
+                   <div className="flex-1 flex flex-col justify-between gap-3 w-full min-w-0 animate-in zoom-in-95">
+                     <div className="w-full min-w-0 text-center text-base sm:text-lg font-bold mt-2 px-3.5 py-3.5 bg-gray-900/50 rounded-lg leading-loose whitespace-pre-wrap break-words"><RubyText text={combatUI.data.question} showRuby={currentLv === 0} /></div>
+                     <div className="grid grid-cols-1 gap-2.5">
                        {combatUI.data.options.map((opt, idx) => {
                          const isElim = eliminatedOptions.includes(idx);
                          return (
@@ -3349,7 +3423,7 @@ export default function App() {
                              key={idx}
                              disabled={isElim}
                              onClick={() => handleMcqClick(idx)}
-                             className={`border-2 p-4 rounded-xl text-left transition-all font-bold leading-loose ${
+                             className={`w-full min-w-0 break-words touch-pan-y select-none border-2 p-3.5 sm:p-4 rounded-xl text-left transition-all font-bold leading-loose ${
                                isElim
                                  ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
                                  : 'bg-gray-800 border-cyan-900/50 hover:border-cyan-500 active:bg-cyan-900 active:scale-95'
@@ -3363,8 +3437,8 @@ export default function App() {
                    </div>
                  )}
                  {combatUI.type === 'potion' && (
-                   <div className="flex flex-col h-full animate-in zoom-in-95">
-                     <div className="mb-auto mt-4 px-4 bg-gray-900/50 p-4 rounded-lg border border-gray-800 flex flex-col gap-2">
+                   <div className="flex-1 flex flex-col justify-between gap-4 w-full min-w-0 animate-in zoom-in-95">
+                     <div className="w-full min-w-0 mt-4 px-4 bg-gray-900/50 p-4 rounded-lg border border-gray-800 flex flex-col gap-2 break-words">
                        <div className="text-center text-xl font-bold leading-loose"><RubyText text={combatUI.data.context} showRuby={false} /></div>
                        {combatUI.data.translation && (
                          <div className="text-center text-xs sm:text-sm text-cyan-300/90 font-bold border-t border-gray-800 pt-2">
@@ -3372,14 +3446,14 @@ export default function App() {
                          </div>
                        )}
                      </div>
-                     <div className="flex gap-4 mt-8">
-                       <button disabled={eliminatedOptions.includes(0)} onClick={() => handlePotionClick(0)} className={`flex-1 border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(0) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-red-900/40 border-red-500/50 active:bg-red-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[0]} showRuby={false} /></span></button>
-                       <button disabled={eliminatedOptions.includes(1)} onClick={() => handlePotionClick(1)} className={`flex-1 border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(1) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-blue-900/40 border-blue-500/50 active:bg-blue-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[1]} showRuby={false} /></span></button>
+                     <div className="flex gap-4 mt-4">
+                       <button disabled={eliminatedOptions.includes(0)} onClick={() => handlePotionClick(0)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(0) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-red-900/40 border-red-500/50 active:bg-red-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[0]} showRuby={false} /></span></button>
+                       <button disabled={eliminatedOptions.includes(1)} onClick={() => handlePotionClick(1)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(1) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-blue-900/40 border-blue-500/50 active:bg-blue-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[1]} showRuby={false} /></span></button>
                      </div>
                    </div>
                  )}
                  {combatUI.type === 'reading' && readingAnalysis && (
-                   <div className="flex flex-col gap-3 animate-in fade-in">
+                   <div className="w-full min-w-0 flex flex-col gap-2.5 animate-in fade-in">
                      {/* 已知單字解碼條 */}
                      <div className="bg-cyan-950/40 border border-cyan-800/60 p-2.5 rounded-xl flex flex-col gap-1.5">
                        <div className="flex justify-between items-center text-[11px] font-bold">
@@ -3398,7 +3472,7 @@ export default function App() {
                        )}
                      </div>
 
-                     <div className="bg-gray-900 border border-red-900/50 p-4 rounded-xl text-base text-gray-200 leading-[2.3] shadow-inner">
+                     <div className="w-full min-w-0 break-words bg-gray-900 border border-red-900/50 p-3.5 sm:p-4 rounded-xl text-[15px] sm:text-base text-gray-200 leading-[2.15] shadow-inner">
                        {tts.isSupported() && (
                          <button type="button" onClick={() => tts.speak(combatUI.data.text)} title="朗讀文章" className="float-right ml-2 mb-1 p-2 rounded-lg bg-gray-800 hover:bg-cyan-900 border border-cyan-700/50 text-cyan-300 flex items-center gap-1 text-xs font-bold active:scale-95 transition-transform">
                            <Volume2 size={14} /> 朗讀
@@ -3448,9 +3522,9 @@ export default function App() {
                        </div>
                      )}
 
-                     <div className="bg-gray-800 p-4 rounded-xl shadow-lg border border-gray-700">
-                       <p className="font-bold text-cyan-200 text-lg mb-4 leading-loose"><RubyText text={combatUI.data.questions[combatUI.readingStep].q} showRuby={false} /></p>
-                       <div className="flex flex-col gap-3">
+                     <div className="w-full min-w-0 bg-gray-800 p-3.5 sm:p-4 rounded-xl shadow-lg border border-gray-700">
+                       <p className="font-bold text-cyan-200 text-base sm:text-lg mb-3 leading-loose break-words"><RubyText text={combatUI.data.questions[combatUI.readingStep].q} showRuby={false} /></p>
+                       <div className="flex flex-col gap-2.5">
                          {combatUI.data.questions[combatUI.readingStep].options.map((opt, i) => {
                            const isElim = eliminatedOptions.includes(i);
                            return (
@@ -3458,7 +3532,7 @@ export default function App() {
                                key={i}
                                disabled={isElim}
                                onClick={() => handleReadingClick(i)}
-                               className={`p-4 rounded-xl border-2 text-left transition-transform font-bold leading-loose ${
+                               className={`w-full min-w-0 break-words touch-pan-y select-none p-3.5 sm:p-4 rounded-xl border-2 text-left transition-transform font-bold leading-loose ${
                                  isElim
                                    ? 'border-gray-800 bg-gray-950/60 text-gray-600 line-through opacity-35 cursor-not-allowed'
                                    : 'border-gray-600 bg-gray-900 hover:bg-gray-800 active:scale-95'
@@ -3525,7 +3599,7 @@ export default function App() {
              {/* 回饋彈窗 */}
              {feedback.show && (
               <div className="absolute inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-                <div className={`bg-gray-900 border-2 ${feedback.isWrong ? 'border-red-500 shadow-[0_0_50px_rgba(239,68,68,0.3)]' : 'border-green-500 shadow-[0_0_50px_rgba(34,197,94,0.3)]'} rounded-3xl w-full max-w-sm flex flex-col overflow-hidden max-h-[90vh]`}>
+                <div className={`bg-gray-900 border-2 ${feedback.isWrong ? 'border-red-500 shadow-[0_0_50px_rgba(239,68,68,0.3)]' : 'border-green-500 shadow-[0_0_50px_rgba(34,197,94,0.3)]'} rounded-3xl w-full max-w-sm flex flex-col overflow-hidden max-h-full`}>
                   <div className={`${feedback.isWrong ? 'bg-red-950 border-red-900' : 'bg-green-950 border-green-900'} p-6 border-b text-center shrink-0 flex flex-col items-center`}>
                     {feedback.isWrong ? (
                       <AlertTriangle className="text-red-500 mb-2 animate-pulse" size={40} />
@@ -3536,7 +3610,7 @@ export default function App() {
                       {feedback.isWrong ? `防線突破！護盾 -${feedback.damageTaken}` : (feedback.isReviewOnly ? '上一題快速複習' : '解析成功！')}
                     </h3>
                   </div>
-                  <div className="p-6 flex flex-col gap-5 overflow-y-auto whitespace-pre-wrap">
+                  <div className="p-5 sm:p-6 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y space-y-4 whitespace-pre-wrap">
                     {feedback.correct && (
                       <div>
                         <div className="flex items-center justify-between mb-2">
@@ -3612,9 +3686,9 @@ export default function App() {
               <button onClick={() => setShopTab('history')} className={`flex-1 p-4 text-base font-bold flex justify-center gap-2 transition-colors ${shopTab === 'history' ? 'bg-gray-800 text-orange-400 border-b-2 border-orange-400' : 'text-gray-500'}`}><History size={20}/> 紀錄</button>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col relative">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 flex flex-col relative">
               {shopTab === 'gacha' && (
-                <div className="flex flex-col h-full gap-6 pb-4">
+                <div className="flex flex-col gap-6 pb-6 shrink-0">
 
                   {/* 輪替卡池橫幅選擇 */}
                   <div className="flex gap-2 overflow-x-auto pb-1 shrink-0">
