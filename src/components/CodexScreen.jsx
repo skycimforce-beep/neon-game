@@ -4,6 +4,7 @@ import { RubyText } from './RubyText';
 import { SkillRadarChart } from './SkillRadarChart';
 import { tts } from '../utils/tts';
 import { computeSkillProfile, getAllCodexEntries, getMasteryStage, stripRuby } from '../utils/learningProgress';
+import { HIDDEN_ACHIEVEMENTS } from '../data/achievements';
 
 export const CodexScreen = ({ playerData, onBack, hideBack = false }) => {
   const [activeTab, setActiveTab] = useState('skills');
@@ -191,6 +192,40 @@ export const CodexScreen = ({ playerData, onBack, hideBack = false }) => {
                   <div className="text-[10px]">{t.unlocked ? '✅ 已達成解鎖' : `🔒 ${t.req}`}</div>
                 </div>
               ))}
+            </div>
+          </div>
+          {/* 隱藏彩蛋驚喜勳章 */}
+          <div className="bg-gray-900 border border-amber-800/40 rounded-2xl p-4 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-black text-yellow-300 flex items-center gap-1">
+                <Award size={14} /> ✨ 隱藏彩蛋驚喜成就
+              </div>
+              <span className="text-[10px] font-black text-amber-300 bg-amber-950/70 px-2 py-0.5 rounded-full border border-amber-700/60">
+                {(playerData.achievements || []).length} / {HIDDEN_ACHIEVEMENTS.length}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {HIDDEN_ACHIEVEMENTS.map((a) => {
+                const isUnlocked = (playerData.achievements || []).includes(a.id);
+                return (
+                  <div
+                    key={a.id}
+                    className={`p-2.5 rounded-xl border flex flex-col gap-1 ${
+                      isUnlocked
+                        ? 'bg-gradient-to-br from-amber-950/50 to-gray-900 border-amber-400/70 text-amber-200 holo-foil'
+                        : 'bg-gray-950/60 border-gray-800 text-gray-500 opacity-70'
+                    }`}
+                  >
+                    <div className="text-xs font-black truncate">{isUnlocked ? a.title : `${a.badge} ??? 隱藏成就`}</div>
+                    <div className="text-[10px] leading-snug">
+                      {isUnlocked ? a.desc : '達成特定戰鬥奇蹟即可觸發解鎖'}
+                    </div>
+                    <div className="text-[9px] font-bold text-yellow-400/90 mt-auto">
+                      {isUnlocked ? '✅ 已領取獎勵' : `獎勵：+${a.rewardGold}G${a.rewardCores ? ` +${a.rewardCores}核` : ''}`}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

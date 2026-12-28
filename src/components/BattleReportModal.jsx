@@ -1,8 +1,47 @@
-import { Brain, Zap, Trophy, Coins, CheckCircle2, Swords } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Brain, Zap, Trophy, Coins, CheckCircle2, Swords, Flame, Sparkles, Crown, Award } from 'lucide-react';
 import { RubyText } from './RubyText';
 import { SkillRadarChart } from './SkillRadarChart';
+import { sfx } from '../utils/soundFX';
 
 export const BattleReportModal = ({ report, onClose }) => {
+  const [displayGold, setDisplayGold] = useState(0);
+
+  const accuracy = report && report.totalAnswered > 0
+    ? Math.round((report.correctCount / report.totalAnswered) * 100)
+    : 100;
+
+  const grade = !report
+    ? 'A'
+    : accuracy === 100 && ((report.flashCount || 0) >= 3 || (report.maxCombo || 0) >= 7 || (report.goldenSlain || 0) >= 1)
+      ? 'SSS'
+      : accuracy === 100 && ((report.flashCount || 0) >= 2 || (report.maxCombo || 0) >= 5)
+        ? 'SS'
+        : accuracy >= 95
+          ? 'S'
+          : accuracy >= 80
+            ? 'A'
+            : 'B';
+
+  useEffect(() => {
+    if (!report) return;
+    sfx.playRankStamp(grade);
+
+    const target = Math.max(0, report.earnedGold || 0);
+    const start = performance.now();
+    const duration = 720;
+    let rafId = 0;
+
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setDisplayGold(Math.round(target * eased));
+      if (t < 1) rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [report, grade]);
+
   if (!report) return null;
 
   const {
@@ -10,27 +49,34 @@ export const BattleReportModal = ({ report, onClose }) => {
     prevAvgSpeed,
     isNewBestSpeed,
     flashCount,
-    correctCount,
-    totalAnswered,
+    maxCombo = 0,
+    goldenSlain = 0,
+    activeProtocols = [],
+    newAchievements = [],
     levelUps,
     nemesisSlain,
-    earnedGold,
     bonusGold,
     isOverload,
+    isRankUp = false,
+    prevRankTitle = '',
     rankInfo
   } = report;
 
-  const accuracy = totalAnswered > 0 ? Math.round((correctCount / totalAnswered) * 100) : 100;
-  const grade = accuracy === 100 && flashCount >= 2 ? 'S' : (accuracy >= 85 ? 'A' : 'B');
-  const gradeColor = grade === 'S'
-    ? 'from-amber-400 to-rose-500 text-amber-300'
-    : (grade === 'A' ? 'from-cyan-400 to-blue-500 text-cyan-300' : 'from-emerald-400 to-teal-500 text-emerald-300');
+  const gradeStyle = grade === 'SSS'
+    ? { frame: 'from-rose-500 via-amber-300 to-cyan-400', text: 'text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-rose-400 to-cyan-300', glow: 'shadow-[0_0_28px_rgba(251,191,36,0.75)]' }
+    : grade === 'SS'
+      ? { frame: 'from-amber-400 via-yellow-300 to-rose-500', text: 'text-amber-300', glow: 'shadow-[0_0_22px_rgba(251,191,36,0.65)]' }
+      : grade === 'S'
+        ? { frame: 'from-amber-400 to-orange-500', text: 'text-amber-300', glow: 'shadow-[0_0_18px_rgba(245,158,11,0.5)]' }
+        : grade === 'A'
+          ? { frame: 'from-cyan-400 to-blue-500', text: 'text-cyan-300', glow: 'shadow-[0_0_15px_rgba(34,211,238,0.4)]' }
+          : { frame: 'from-emerald-400 to-teal-500', text: 'text-emerald-300', glow: '' };
 
   const speedDiff = prevAvgSpeed > 0 && avgSpeed > 0 ? (prevAvgSpeed - avgSpeed) : 0;
 
   return (
     <div className="absolute inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div className="bg-gray-900 border-2 border-cyan-500/70 rounded-3xl w-full max-w-sm max-h-[90vh] flex flex-col overflow-hidden shadow-[0_0_60px_rgba(6,182,212,0.35)]">
+      <div className="bg-gray-900 border-2 border-cyan-500/70 rounded-3xl w-full max-w-sm max-h-[90vh] flex flex-col overflow-hidden shadow-[0_0_60px_rgba(6,182,212,0.4)]">
         <div className="bg-gradient-to-r from-cyan-950 via-gray-900 to-blue-950 p-5 border-b border-cyan-800/60 flex items-center justify-between shrink-0">
           <div>
             <div className="text-xs font-bold text-cyan-400 flex items-center gap-1">
@@ -38,23 +84,46 @@ export const BattleReportModal = ({ report, onClose }) => {
             </div>
             <h3 className="text-xl font-black text-white mt-0.5">🧠 大腦語譯戰報</h3>
           </div>
-          <div className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${gradeColor} p-[2px] flex items-center justify-center shadow-lg`}>
+          <div
+            className={`w-16 h-16 rounded-2xl bg-gradient-to-br ${gradeStyle.frame} p-[2px] flex items-center justify-center ${gradeStyle.glow} ${grade.startsWith('S') ? 'holo-foil' : ''}`}
+            style={{ animation: 'stamp-slam 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
+          >
             <div className="w-full h-full bg-gray-950 rounded-2xl flex flex-col items-center justify-center">
-              <span className="text-[9px] text-gray-400 font-bold leading-none">GRADE</span>
-              <span className={`text-2xl font-black leading-tight ${grade === 'S' ? 'text-amber-300' : (grade === 'A' ? 'text-cyan-300' : 'text-emerald-300')}`}>{grade}</span>
+              <span className="text-[8px] text-gray-400 font-cyber font-bold leading-none">GRADE</span>
+              <span className={`${grade.length >= 3 ? 'text-xl' : 'text-2xl'} font-black font-cyber leading-tight ${gradeStyle.text}`}>
+                {grade}
+              </span>
             </div>
           </div>
         </div>
 
-        <div className="p-4 flex-1 min-h-0 overflow-y-auto flex flex-col gap-3.5">
-          {/* 速度與反射指標 */}
+        <div className="p-4 flex-1 min-h-0 overflow-y-auto flex flex-col gap-3">
+          {/* RANK UP Celebration Banner */}
+          {isRankUp && rankInfo && (
+            <div className="bg-gradient-to-r from-amber-950/90 via-rose-950/80 to-purple-950/90 border-2 border-amber-400 p-3 rounded-2xl flex items-center gap-3 shadow-[0_0_25px_rgba(251,191,36,0.45)] holo-foil">
+              <div className="text-3xl shrink-0">{rankInfo.currentRank.badge}</div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-black font-cyber text-amber-300 tracking-widest flex items-center gap-1">
+                  <Crown size={11} /> RANK UP // 駭客階級晉升！
+                </div>
+                <div className="text-sm font-black text-white truncate">{rankInfo.currentRank.title}</div>
+                {prevRankTitle && (
+                  <div className="text-[10px] text-amber-200/80 truncate">
+                    從「{prevRankTitle}」突破晉升
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 速度與滾動金幣結算 */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="bg-gray-950 border border-gray-800 p-3 rounded-xl flex flex-col gap-1">
               <span className="text-[10px] text-gray-400 font-bold flex items-center gap-1">
                 <Zap size={12} className="text-amber-400" /> 平均反應速度
               </span>
-              <div className="text-xl font-black text-white">
-                {avgSpeed > 0 ? `${avgSpeed.toFixed(1)} 秒` : '--'}
+              <div className="text-xl font-black font-cyber text-white">
+                {avgSpeed > 0 ? `${avgSpeed.toFixed(1)}s` : '--'}
               </div>
               {isNewBestSpeed ? (
                 <span className="text-[10px] text-amber-300 font-black">🏆 個人最快紀錄！</span>
@@ -67,16 +136,58 @@ export const BattleReportModal = ({ report, onClose }) => {
               )}
             </div>
 
-            <div className="bg-gray-950 border border-gray-800 p-3 rounded-xl flex flex-col gap-1">
+            <div className="bg-gray-950 border border-yellow-800/50 p-3 rounded-xl flex flex-col gap-1">
               <span className="text-[10px] text-gray-400 font-bold flex items-center gap-1">
                 <Coins size={12} className="text-yellow-400" /> 學習津貼結算
               </span>
-              <div className="text-xl font-black text-yellow-400">+{earnedGold} G</div>
+              <div className="text-xl font-black font-cyber text-yellow-400">+{displayGold} G</div>
               <span className="text-[10px] text-gray-400">
-                準確率 {accuracy}% {isOverload ? '(過載通關減半)' : (bonusGold > 0 ? `(含賞金 +${bonusGold}G)` : '')}
+                準確率 {accuracy}% {isOverload ? '(過載減半)' : (bonusGold > 0 ? `(含賞金 +${bonusGold}G)` : '')}
               </span>
             </div>
           </div>
+
+          {/* 本場高光徽章列 */}
+          <div className="flex flex-wrap gap-1.5">
+            <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-orange-950/70 border border-orange-600/60 text-orange-300 flex items-center gap-1">
+              <Flame size={11} /> 最高連擊 {maxCombo} COMBO
+            </span>
+            <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-amber-950/70 border border-amber-600/60 text-amber-300 flex items-center gap-1">
+              <Zap size={11} /> 神速直覺 {flashCount} 次
+            </span>
+            {goldenSlain > 0 && (
+              <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-yellow-950/80 border border-yellow-400/70 text-yellow-200 flex items-center gap-1">
+                <Sparkles size={11} /> 擊破黃金變異 ×{goldenSlain}
+              </span>
+            )}
+            {activeProtocols.length > 0 && (
+              <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-purple-950/70 border border-purple-500/60 text-purple-200">
+                ⚡ 啟用協議 ×{activeProtocols.length}
+              </span>
+            )}
+          </div>
+
+          {/* 隱藏彩蛋成就解鎖清單 */}
+          {newAchievements && newAchievements.length > 0 && (
+            <div className="bg-amber-950/40 border border-amber-400/70 p-3 rounded-xl flex flex-col gap-2 holo-foil">
+              <div className="text-xs font-black text-amber-300 flex items-center gap-1.5">
+                <Award size={14} /> 🏆 解鎖隱藏驚喜成就！
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {newAchievements.map((a) => (
+                  <div key={a.id} className="bg-black/40 border border-amber-500/30 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-black text-white truncate">{a.title}</div>
+                      <div className="text-[10px] text-amber-200/80 truncate">{a.desc}</div>
+                    </div>
+                    <span className="text-[10px] font-black text-yellow-300 shrink-0">
+                      +{a.rewardGold}G{a.rewardCores ? ` +${a.rewardCores}核` : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* 當前階級進度 */}
           {rankInfo && (
@@ -147,7 +258,7 @@ export const BattleReportModal = ({ report, onClose }) => {
         <div className="p-4 border-t border-gray-800 bg-gray-950 shrink-0">
           <button
             onClick={onClose}
-            className="w-full bg-gradient-to-r from-cyan-700 to-blue-700 hover:from-cyan-600 hover:to-blue-600 text-white font-black text-base py-3.5 rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
+            className="w-full bg-gradient-to-r from-cyan-700 to-blue-700 hover:from-cyan-600 hover:to-blue-600 text-white font-black text-base py-3.5 rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform shadow-[0_0_20px_rgba(6,182,212,0.3)]"
           >
             <CheckCircle2 size={20} /> 確認戰報並返回終端機
           </button>
