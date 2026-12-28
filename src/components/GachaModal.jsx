@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Hexagon, Flame, Sparkles, Zap } from 'lucide-react';
+import { Hexagon, Flame, Sparkles, Zap, Crown } from 'lucide-react';
 import { SET_BONUSES } from '../data/gachaPool';
 
-export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, closeGacha, skipGacha }) => {
+export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, closeGacha, skipGacha, onChargeTap }) => {
   const [tapBoost, setTapBoost] = useState(0);
   if (gachaState.status === 'idle') return null;
 
@@ -13,50 +13,117 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
     return sum + (r.rarity === 'UR' ? 5 : (r.rarity === 'SSR' ? 3 : 1));
   }, 0);
 
+  // Pick spotlight top pull for SSR/UR dramatic showcase header
+  const topSpotlight = gachaState.results.find(r => r.rarity === 'UR') || gachaState.results.find(r => r.rarity === 'SSR') || null;
+  const isUpgrading = gachaState.status === 'upgrading';
+  const isHighRarity = gachaState.displayRarity === 'UR' || gachaState.displayRarity === 'SSR';
+  const overclockPct = Math.min(100, tapBoost * 15);
+
+  const beamColor = gachaState.displayRarity === 'UR'
+    ? 'from-transparent via-rose-500/70 to-transparent'
+    : gachaState.displayRarity === 'SSR'
+      ? 'from-transparent via-amber-400/70 to-transparent'
+      : gachaState.displayRarity === 'R'
+        ? 'from-transparent via-purple-500/55 to-transparent'
+        : 'from-transparent via-cyan-500/45 to-transparent';
+
   const handleClose = () => {
     setTapBoost(0);
     closeGacha();
+  };
+
+  const handleCoreTap = () => {
+    const next = tapBoost + 1;
+    setTapBoost(next);
+    if (onChargeTap) onChargeTap(next, gachaState.displayRarity);
   };
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center overflow-hidden">
       <div className="absolute inset-0 bg-black/95 backdrop-blur-md transition-opacity duration-500" />
 
-      {(gachaState.status === 'charging' || gachaState.status === 'upgrading') && (
-        <div className="relative w-full h-full flex items-center justify-center">
+      {(gachaState.status === 'charging' || isUpgrading) && (
+        <div
+          className="relative w-full h-full flex items-center justify-center overflow-hidden"
+          style={isUpgrading ? { animation: 'glitch-tear 0.35s ease-in-out infinite' } : undefined}
+        >
+          {/* Vertical Cyber Light Pillar */}
+          <div
+            className={`absolute inset-y-0 w-36 bg-gradient-to-r ${beamColor} blur-2xl pointer-events-none transition-all duration-300 ${
+              isUpgrading ? 'w-72 opacity-100 scale-x-125' : (isHighRarity ? 'opacity-85' : 'opacity-50')
+            }`}
+          />
+
+          {/* Radial Energy Flare */}
+          <div
+            className="absolute w-96 h-96 rounded-full blur-3xl pointer-events-none transition-all duration-300"
+            style={{
+              background: gachaState.displayRarity === 'UR'
+                ? 'radial-gradient(circle, rgba(244,63,94,0.55) 0%, rgba(168,85,247,0.28) 45%, transparent 72%)'
+                : gachaState.displayRarity === 'SSR'
+                  ? 'radial-gradient(circle, rgba(251,191,36,0.5) 0%, rgba(245,158,11,0.2) 45%, transparent 72%)'
+                  : gachaState.displayRarity === 'R'
+                    ? 'radial-gradient(circle, rgba(168,85,247,0.45) 0%, transparent 70%)'
+                    : 'radial-gradient(circle, rgba(34,211,238,0.35) 0%, transparent 70%)',
+              transform: `scale(${1 + Math.min(tapBoost * 0.06, 0.5)})`
+            }}
+          />
+
           <button
             type="button"
-            onClick={() => setTapBoost((c) => c + 1)}
-            className={`relative flex items-center justify-center w-full h-full focus:outline-none ${gachaState.displayRarity === 'UR' || gachaState.displayRarity === 'SSR' ? 'animate-[camera-shake_0.3s_infinite]' : ''}`}
+            onClick={handleCoreTap}
+            className={`relative flex items-center justify-center w-full h-full focus:outline-none ${isHighRarity || isUpgrading ? 'animate-[camera-shake_0.28s_infinite]' : ''}`}
           >
+            {/* Outer Orbit Ring */}
             <div
               className={`absolute w-80 h-80 rounded-full border-2 border-dashed transition-transform duration-150 ${currentRarityConfig.ring1}`}
-              style={{ animation: 'ring-spin-right 1.2s linear infinite', transform: `scale(${1 + Math.min(tapBoost * 0.03, 0.25)})` }}
+              style={{ animation: 'ring-spin-right 1.0s linear infinite', transform: `scale(${1 + Math.min(tapBoost * 0.035, 0.28)})` }}
             />
+            {/* Middle Counter-Orbit Ring */}
             <div
               className={`absolute w-64 h-64 rounded-full border-[4px] border-dotted transition-transform duration-150 ${currentRarityConfig.ring2}`}
-              style={{ animation: 'ring-spin-left 0.8s linear infinite' }}
+              style={{ animation: 'ring-spin-left 0.7s linear infinite' }}
+            />
+            {/* Inner High-Speed Pulse Ring */}
+            <div
+              className={`absolute w-48 h-48 rounded-full border border-white/40 animate-ping pointer-events-none`}
             />
 
             <div
-              className={`relative flex flex-col items-center justify-center z-10 transition-transform duration-100 ${gachaState.status === 'upgrading' ? 'animate-[upgrade-burst_0.6s_ease-out]' : ''}`}
-              style={{ animation: 'core-shake 0.1s infinite', transform: `scale(${1 + Math.min(tapBoost * 0.04, 0.3)})` }}
+              className={`relative flex flex-col items-center justify-center z-10 transition-transform duration-100 ${isUpgrading ? 'animate-[upgrade-burst_0.6s_ease-out]' : ''}`}
+              style={{ animation: 'core-shake 0.09s infinite', transform: `scale(${1 + Math.min(tapBoost * 0.045, 0.35)})` }}
             >
-              <Hexagon size={110} className={currentRarityConfig.color} fill="currentColor" />
-              <div className="absolute font-black text-black text-xl">解析</div>
+              <div className="relative flex items-center justify-center">
+                <Hexagon size={120} className={`${currentRarityConfig.color} drop-shadow-[0_0_30px_currentColor]`} fill="currentColor" />
+                <div className="absolute font-black font-cyber text-black text-xl tracking-wider">
+                  {isUpgrading ? '昇格!!' : '解析'}
+                </div>
+              </div>
 
-              {gachaState.status === 'upgrading' ? (
-                <div className="text-rose-400 font-black text-2xl tracking-widest mt-8 animate-bounce flex items-center gap-1">
-                  <Flame /> ⚠️ 協議臨界！信號昇格！ <Flame />
+              {isUpgrading ? (
+                <div className="flex flex-col items-center gap-1.5 mt-7">
+                  <div className="px-4 py-1.5 rounded-full bg-gradient-to-r from-rose-600 via-amber-400 to-purple-600 text-black font-black text-base tracking-widest animate-bounce flex items-center gap-1.5 shadow-[0_0_30px_rgba(244,63,94,0.9)]">
+                    <Flame size={18} /> 協議臨界！信號異變昇格！ <Flame size={18} />
+                  </div>
+                  <div className="text-xs font-cyber font-black text-amber-200 tracking-[0.25em]">
+                    OVERRIDE // {gachaState.displayRarity} SIGNAL LOCKED
+                  </div>
                 </div>
               ) : (
-                <div className="flex flex-col items-center gap-2 mt-8">
-                  <div className={`${currentRarityConfig.color} font-bold tracking-[0.3em]`}>
-                    正在解構資料包 ({gachaState.results.length} 連抽)...
+                <div className="flex flex-col items-center gap-2 mt-7 w-64">
+                  <div className={`${currentRarityConfig.color} font-black text-sm tracking-[0.25em] font-cyber`}>
+                    解構資料包 ({gachaState.results.length} 連抽)...
                   </div>
-                  <div className="text-[11px] font-black text-cyan-300 bg-cyan-950/70 border border-cyan-500/60 px-3 py-1 rounded-full flex items-center gap-1">
+                  {/* Interactive Overclock Charge Meter */}
+                  <div className="w-full h-2 bg-gray-900/90 rounded-full overflow-hidden border border-cyan-500/40">
+                    <div
+                      className="h-full bg-gradient-to-r from-cyan-400 via-amber-400 to-rose-500 transition-all duration-150"
+                      style={{ width: `${Math.max(12, overclockPct)}%` }}
+                    />
+                  </div>
+                  <div className="text-[11px] font-black text-cyan-200 bg-cyan-950/80 border border-cyan-500/60 px-3 py-1 rounded-full flex items-center gap-1 shadow-[0_0_12px_rgba(34,211,238,0.4)]">
                     <Zap size={12} className="text-amber-300" />
-                    {tapBoost > 0 ? `手動超頻充能 x${tapBoost}！` : '連點核心加速解析充能'}
+                    {tapBoost > 0 ? `手動超頻充能 ${overclockPct}% (x${tapBoost})！` : '連點核心注入超頻電弧！'}
                   </div>
                 </div>
               )}
@@ -76,16 +143,56 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
       )}
 
       {gachaState.status === 'revealed' && (
-        <div className="relative flex flex-col items-center justify-between w-full h-full z-20 p-4 pt-8">
-          <div className="text-center shrink-0">
-            <span className={`font-black text-xl tracking-widest ${getRarityConfig(gachaState.highestRarity).color}`}>
+        <div className="relative flex flex-col items-center justify-between w-full h-full z-20 p-4 pt-6">
+          {/* Background celebratory aura for SSR/UR */}
+          {(gachaState.highestRarity === 'UR' || gachaState.highestRarity === 'SSR') && (
+            <div
+              className="absolute inset-0 pointer-events-none opacity-45"
+              style={{
+                background: gachaState.highestRarity === 'UR'
+                  ? 'radial-gradient(circle at 50% 25%, rgba(244,63,94,0.45), rgba(168,85,247,0.2) 45%, transparent 75%)'
+                  : 'radial-gradient(circle at 50% 25%, rgba(251,191,36,0.42), rgba(245,158,11,0.15) 45%, transparent 75%)'
+              }}
+            />
+          )}
+
+          <div className="text-center shrink-0 relative z-10 w-full max-w-sm">
+            <span
+              className={`font-black text-xl tracking-widest font-cyber ${getRarityConfig(gachaState.highestRarity).color}`}
+              style={{ animation: gachaState.highestRarity === 'UR' || gachaState.highestRarity === 'SSR' ? 'text-glow 1.2s ease-in-out infinite' : undefined }}
+            >
               {isMulti ? '✨ 十連重構解析結果 ✨' : getRarityConfig(gachaState.highestRarity).label}
             </span>
             {gachaState.isUpgrade && (
-              <div className="text-xs text-rose-400 font-bold mt-1 animate-pulse">
-                ⚡ 成功突發昇格：突破底層機率限制！
+              <div className="text-xs text-rose-300 font-black mt-1 bg-rose-950/70 border border-rose-500/60 px-3 py-0.5 rounded-full inline-block animate-pulse">
+                ⚡ 偽裝昇格奇蹟：突破底層機率限制！
               </div>
             )}
+
+            {/* SSR/UR Spotlight Quote Cut-In Banner for multi-pulls */}
+            {isMulti && topSpotlight && (
+              <div className={`mt-2 p-2.5 rounded-xl border-2 text-left flex items-center gap-2.5 holo-foil ${
+                topSpotlight.rarity === 'UR'
+                  ? 'bg-gradient-to-r from-rose-950/90 via-purple-950/90 to-gray-900 border-rose-400 shadow-[0_0_24px_rgba(244,63,94,0.5)]'
+                  : 'bg-gradient-to-r from-amber-950/90 via-yellow-950/80 to-gray-900 border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.4)]'
+              }`}>
+                <div className="text-3xl shrink-0 drop-shadow-[0_0_10px_rgba(255,255,255,0.4)]">
+                  {topSpotlight.item?.emoji || topSpotlight.item?.extra || topSpotlight.item?.icon || '✨'}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] font-black font-cyber text-amber-300 flex items-center gap-1">
+                    <Crown size={11} /> TOP SIGNAL // {topSpotlight.rarity} 焦點降臨
+                  </div>
+                  <div className="text-xs font-black text-white truncate">{topSpotlight.item?.item || topSpotlight.item}</div>
+                  {(topSpotlight.item?.battleQuip || topSpotlight.item?.desc) && (
+                    <div className="text-[10px] text-gray-300 truncate mt-0.5">
+                      {topSpotlight.item?.battleQuip || `「${topSpotlight.item?.desc}」`}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {gachaState.results.some(r => r.item?.type) && (
               <div className="flex items-center justify-center gap-2 mt-2 text-[11px] font-bold">
                 {newCount > 0 && (
@@ -103,7 +210,7 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
           </div>
 
           {/* 抽卡結果卡牌清單 */}
-          <div className={`w-full overflow-y-auto touch-pan-y max-h-[68vh] pt-3 px-2 pb-2 my-auto ${isMulti ? 'grid grid-cols-2 gap-2.5 items-stretch' : 'flex flex-col items-center justify-center'}`}>
+          <div className={`relative z-10 w-full overflow-y-auto touch-pan-y max-h-[64vh] pt-3 px-2 pb-2 my-auto ${isMulti ? 'grid grid-cols-2 gap-2.5 items-stretch' : 'flex flex-col items-center justify-center'}`}>
             {gachaState.results.map((res, i) => {
               const cfg = getRarityConfig(res.rarity);
               const itemName = res.item.item || res.item;
@@ -111,29 +218,30 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
               const isVirtualNew = Boolean(res.item?.type) && !res.isDuplicate;
               const setInfo = res.item?.set && SET_BONUSES[res.item.set];
               const displaySymbol = res.item?.emoji || res.item?.extra || res.item?.icon;
+              const isFoil = res.rarity === 'UR' || res.rarity === 'SSR';
 
               return (
                 <div
                   key={i}
-                  className={`bg-gray-900 border-2 ${cfg.border} ${isMulti ? 'p-3 pt-7 shadow-lg' : `p-5 w-full max-w-sm ${cfg.shadow}`} rounded-xl flex flex-col justify-between items-center text-center relative`}
-                  style={{ animation: `card-pop ${0.3 + i * 0.08}s ease-out forwards` }}
+                  className={`bg-gray-900 border-2 ${cfg.border} ${isFoil ? 'holo-foil' : ''} ${isMulti ? 'p-3 pt-7 shadow-lg' : `p-5 w-full max-w-sm ${cfg.shadow}`} rounded-xl flex flex-col justify-between items-center text-center relative`}
+                  style={{ animation: `card-pop ${0.28 + i * 0.075}s ease-out forwards` }}
                 >
                   {isVirtualNew && (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full font-black absolute top-2 left-2 bg-gradient-to-r from-emerald-500 to-cyan-400 text-black shadow-[0_0_8px_rgba(16,185,129,0.7)] animate-pulse">
+                    <span className="text-[10px] px-2 py-0.5 rounded-full font-black absolute top-2 left-2 bg-gradient-to-r from-emerald-500 to-cyan-400 text-black shadow-[0_0_8px_rgba(16,185,129,0.7)] animate-pulse z-10">
                       NEW!
                     </span>
                   )}
-                  <span className={`text-[10px] px-2 py-0.5 rounded font-black absolute top-2 right-2 ${cfg.badge}`}>
+                  <span className={`text-[10px] px-2 py-0.5 rounded font-black absolute top-2 right-2 z-10 ${cfg.badge}`}>
                     {res.rarity}
                   </span>
 
                   {displaySymbol && (
-                    <div className={`${isMulti ? 'text-2xl mt-0.5 mb-1' : 'text-5xl mt-3 mb-1'} drop-shadow-[0_0_12px_rgba(255,255,255,0.3)]`}>
+                    <div className={`${isMulti ? 'text-3xl mt-0.5 mb-1' : 'text-6xl mt-3 mb-2'} drop-shadow-[0_0_16px_rgba(255,255,255,0.4)]`}>
                       {displaySymbol}
                     </div>
                   )}
 
-                  <div className={`${isMulti ? 'text-xs sm:text-sm' : 'mt-2 text-lg'} mb-1.5 font-black text-white leading-snug`}>
+                  <div className={`${isMulti ? 'text-xs sm:text-sm' : 'mt-1 text-lg'} mb-1.5 font-black text-white leading-snug`}>
                     {itemName}
                   </div>
 
@@ -165,7 +273,7 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
             })}
           </div>
 
-          <button onClick={handleClose} className="bg-gray-800 border-2 border-cyan-500 hover:bg-gray-700 text-cyan-300 font-black text-lg py-3 px-8 rounded-full active:scale-95 transition-transform w-full max-w-sm mb-3 shrink-0">
+          <button onClick={handleClose} className="relative z-10 bg-gradient-to-r from-cyan-700 to-blue-700 border-2 border-cyan-400 hover:from-cyan-600 hover:to-blue-600 text-white font-black text-lg py-3 px-8 rounded-full active:scale-95 transition-transform w-full max-w-sm mb-2 shrink-0 shadow-[0_0_20px_rgba(34,211,238,0.35)]">
             確認入庫
           </button>
         </div>

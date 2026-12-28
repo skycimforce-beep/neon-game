@@ -12,6 +12,11 @@ import { BattleReportModal } from './components/BattleReportModal';
 import { CodexScreen } from './components/CodexScreen';
 import { CyberMonster } from './components/CyberMonster';
 import { BottomNav } from './components/BottomNav';
+import { BattleVFXCanvas } from './components/BattleVFXCanvas';
+import { WaveProtocolModal } from './components/WaveProtocolModal';
+import { ArcadeBanner } from './components/ArcadeBanner';
+import { pickWaveProtocols, SET_THEMES } from './data/protocols';
+import { HIDDEN_ACHIEVEMENTS, evaluateRunAchievements } from './data/achievements';
 import {
   DIFFICULTY_TIERS,
   getQuestionTier,
@@ -21,7 +26,7 @@ import {
   analyzeReadingPassage,
   computeSkillProfile
 } from './utils/learningProgress';
-import { Terminal, Shield, Zap, BookOpen, AlertTriangle, Play, ShoppingCart, Trophy, Coins, Gift, Clock, Heart, FastForward, Pause, RotateCcw, XOctagon, PlayCircle, FileText, Database, CalendarCheck, Settings, History, Plus, Trash2, Hexagon, Sparkles, Star, Info, Backpack, CheckCircle2, Lock, Search, Target, X, Flame, Award, Volume2, VolumeX, Layers, Brain, Eye, Swords, Mail, Smartphone, LogOut, SlidersHorizontal } from 'lucide-react';
+import { Terminal, Shield, Zap, BookOpen, AlertTriangle, Play, ShoppingCart, Trophy, Coins, Gift, Clock, Heart, FastForward, Pause, RotateCcw, XOctagon, PlayCircle, FileText, Database, CalendarCheck, Settings, History, Plus, Trash2, Hexagon, Sparkles, Star, Info, Backpack, CheckCircle2, Lock, Search, Target, X, Flame, Award, Volume2, VolumeX, Layers, Brain, Eye, Swords, Mail, Smartphone, LogOut, SlidersHorizontal, Cpu } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
@@ -121,6 +126,14 @@ export default function App() {
       return false;
     }
   });
+  const [flowMode, setFlowMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('neon_game_flow_mode');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [showTranslationHint, setShowTranslationHint] = useState(false);
   const [peekVocabWord, setPeekVocabWord] = useState(null);
   const [battleReport, setBattleReport] = useState(null);
@@ -134,20 +147,38 @@ export default function App() {
       return next;
     });
   };
+
+  const toggleFlowMode = () => {
+    setFlowMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('neon_game_flow_mode', String(next));
+      } catch { /* ignore storage errors */ }
+      return next;
+    });
+  };
   
   const [playerData, setPlayerData] = useState(createDefaultPlayerData);
   const playerDataRef = useRef(playerData);
   useEffect(() => { playerDataRef.current = playerData; }, [playerData]);
 
+  const vfxCanvasRef = useRef(null);
   const runStatsRef = useRef({
     responseTimes: [],
     flashCount: 0,
+    flashStreak: 0,
+    maxFlashStreak: 0,
+    maxCombo: 0,
     correctCount: 0,
     totalAnswered: 0,
+    damageTakenTotal: 0,
+    goldenSlain: 0,
+    goldenSpawned: 0,
     levelUps: [],
     nemesisSlain: [],
     battleGold: 0,
-    bonusGold: 0
+    bonusGold: 0,
+    prevRankTitle: ''
   });
 
   const [waveState, setWaveState] = useState({
@@ -161,15 +192,28 @@ export default function App() {
     firstBonusUsed: false,
     mode: 'mixed'
   });
-  const [combatUI, setCombatUI] = useState({ type: null, data: null, startTime: 0, elapsedMs: 0, comboText: '', slots: [], inputValue: '', readingStep: 0, timeLeft: 120 });
-  const [feedback, setFeedback] = useState({ show: false, damageTaken: 0, text: '', correct: '', example: '', exampleZh: '', isWrong: false });
+  const [combatUI, setCombatUI] = useState({ type: null, data: null, startTime: 0, elapsedMs: 0, comboText: '', slots: [], inputValue: '', readingStep: 0, timeLeft: 120, isGolden: false });
+  const [feedback, setFeedback] = useState({ show: false, damageTaken: 0, text: '', correct: '', example: '', exampleZh: '', isWrong: false, isReviewOnly: false });
+  const [lastAnswerInfo, setLastAnswerInfo] = useState(null);
   const [isPaused, setIsPaused] = useState(false);
   const [isAnswering, setIsAnswering] = useState(false);
+  const [killedMonster, setKilledMonster] = useState(false);
   const isAnsweringRef = useRef(false);
   const answerTimerRef = useRef(null);
   const toastTimerRef = useRef(null);
+  const bannerTimerRef = useRef(null);
   const gachaTimersRef = useRef([]);
   const pendingGachaRevealRef = useRef(null);
+
+  // Roguelike Wave Protocols & Active Hacker Skill
+  const [activeProtocols, setActiveProtocols] = useState([]);
+  const activeProtocolsRef = useRef([]);
+  useEffect(() => { activeProtocolsRef.current = activeProtocols; }, [activeProtocols]);
+  const [waveProtocolChoices, setWaveProtocolChoices] = useState(null);
+  const pendingWaveTransitionRef = useRef(null);
+  const [scanCharges, setScanCharges] = useState(0);
+  const [eliminatedOptions, setEliminatedOptions] = useState([]);
+  const [scanHintRevealed, setScanHintRevealed] = useState(false);
 
   const clearAnswerTimer = () => {
     if (answerTimerRef.current) {
@@ -187,6 +231,7 @@ export default function App() {
     clearAnswerTimer();
     clearGachaTimers();
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
   }, []);
 
   const [shopTab, setShopTab] = useState('gacha');
@@ -213,6 +258,8 @@ export default function App() {
   const [combatFx, setCombatFx] = useState(null);
   const [screenShake, setScreenShake] = useState(false);
   const [flashCutIn, setFlashCutIn] = useState(null);
+  const [impactFlash, setImpactFlash] = useState(null);
+  const [arcadeBanner, setArcadeBanner] = useState(null);
 
   const showToast = (message, type = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -224,12 +271,26 @@ export default function App() {
   };
   const triggerDamageNumber = (label, isCrit, isHeal = false) => {
     const id = Date.now() + Math.random();
-    const offsetX = (Math.random() - 0.5) * 40;
+    const offsetX = (Math.random() - 0.5) * 44;
     setDamageNumbers(prev => [...prev, { id, label: String(label), amount: label, isCrit, isHeal, offsetX }]);
     setTimeout(() => setDamageNumbers(prev => prev.filter(d => d.id !== id)), 1000);
   };
   const triggerFx = (type) => { setCombatFx(type); setTimeout(() => setCombatFx(null), 500); };
-  const triggerScreenShake = () => { setScreenShake(true); setTimeout(() => setScreenShake(false), 300); };
+  const triggerScreenShake = () => { setScreenShake(true); setTimeout(() => setScreenShake(false), 320); };
+  const triggerImpactFlash = (color = 'white') => {
+    const id = Date.now() + Math.random();
+    setImpactFlash({ id, color });
+    setTimeout(() => setImpactFlash(prev => (prev?.id === id ? null : prev)), 240);
+  };
+  const triggerArcadeBanner = (payload, duration = 1350) => {
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    const id = Date.now() + Math.random();
+    setArcadeBanner({ id, ...payload });
+    bannerTimerRef.current = setTimeout(() => {
+      bannerTimerRef.current = null;
+      setArcadeBanner(prev => (prev?.id === id ? null : prev));
+    }, duration);
+  };
   const triggerFlashCutIn = (sec) => {
     const id = Date.now();
     setFlashCutIn({ id, sec });
@@ -261,6 +322,7 @@ export default function App() {
     if (equippedVFX?.id === 'vfx_sakura') limit += 1;
     if (activeSetBonus?.key === 'cyber') limit += 2;
     if (activeSetBonus?.key === 'mythic') limit += 10;
+    if (activeProtocolsRef.current.includes('chrono_lock')) limit += 25;
     return limit;
   };
 
@@ -284,15 +346,43 @@ export default function App() {
     return unmastered.slice(0, count);
   };
 
-  const loadEncounter = (encounter) => {
+  const loadEncounter = (encounter, { isFirstEncounter = false, waveChanged = false } = {}) => {
     if (!encounter) return;
     clearAnswerTimer();
     setDamageNumbers([]);
     setCombatFx(null);
+    setKilledMonster(false);
     setShowTranslationHint(false);
     setPeekVocabWord(null);
+    setEliminatedOptions([]);
+    setScanHintRevealed(false);
+
+    const latestPData = playerDataRef.current;
+    const qId = encounter.data?.id;
+    const isNemesisHere =
+      encounter.type !== 'potion' &&
+      Boolean(qId) &&
+      (latestPData.mistakeCounts?.[qId] || 0) >= 2 &&
+      (latestPData.mastery?.[qId] || 0) === 0;
+
+    // Chance to mutate into a Golden Glitch jackpot enemy!
+    let isGolden = false;
+    if (
+      !isFirstEncounter &&
+      !isNemesisHere &&
+      encounter.type !== 'potion' &&
+      encounter.type !== 'reading' &&
+      runStatsRef.current.goldenSpawned < 2
+    ) {
+      const goldenChance = activeProtocolsRef.current.includes('glitch_radar') ? 0.48 : 0.18;
+      if (Math.random() < goldenChance) {
+        isGolden = true;
+        runStatsRef.current.goldenSpawned += 1;
+      }
+    }
+
     const baseTime = getReadingTimeLimit();
-    let uiState = { type: encounter.type, data: encounter.data, startTime: Date.now(), elapsedMs: 0, comboText: '', timeLeft: baseTime, readingStep: 0, inputValue: '' };
+    let uiState = { type: encounter.type, data: encounter.data, startTime: Date.now(), elapsedMs: 0, comboText: '', timeLeft: baseTime, readingStep: 0, inputValue: '', isGolden };
     if (encounter.type === 'mcq') {
       uiState.data = encounter.data;
     }
@@ -342,6 +432,33 @@ export default function App() {
       uiState.data = { ...encounter.data, available: shuffle([...encounter.data.parts]) };
     }
     setCombatUI(uiState);
+
+    // Dramatic Arcade Cut-In Alerts
+    if (isGolden) {
+      sfx.playGoldenAlert();
+      triggerArcadeBanner({
+        kind: 'golden',
+        code: 'RARE ENCOUNTER // JACKPOT',
+        title: '💎 GOLDEN GLITCH 亂入！',
+        subtitle: '擊破立即噴發 +80G 金幣雨（25% 額外掉落資料核心）'
+      }, 1400);
+    } else if (isNemesisHere) {
+      sfx.playWarning();
+      triggerArcadeBanner({
+        kind: 'nemesis',
+        code: 'ALERT // NEMESIS HUNTER',
+        title: '⚔️ 宿敵弱點降臨！',
+        subtitle: '克服曾答錯的弱點題目・擊破奪取雙倍突破賞金'
+      }, 1350);
+    } else if ((encounter.type === 'reading' || (waveChanged && encounter.wave === 3)) && encounter.type !== 'potion') {
+      sfx.playWarning();
+      triggerArcadeBanner({
+        kind: 'boss',
+        code: 'WARNING // OVERLORD DETECTED',
+        title: '⚠️ BOSS 級霸主逼近！',
+        subtitle: encounter.type === 'reading' ? '深層長文霸主現身・集中專注力解碼突破' : '最終波次 WAVE 3 啟動！'
+      }, 1350);
+    }
   };
 
   const buildMistakesQueue = () => {
@@ -418,17 +535,33 @@ export default function App() {
     if (fullQueue.length === 0) return showToast("題庫為空或載入失敗！", "error");
 
     clearAnswerTimer();
+    const startRankTitle = computeSkillProfile(playerDataRef.current).currentRank.title;
     runStatsRef.current = {
       responseTimes: [],
       flashCount: 0,
+      flashStreak: 0,
+      maxFlashStreak: 0,
+      maxCombo: 0,
       correctCount: 0,
       totalAnswered: 0,
+      damageTakenTotal: 0,
+      goldenSlain: 0,
+      goldenSpawned: 0,
       levelUps: [],
       nemesisSlain: [],
       battleGold: 0,
-      bonusGold: 0
+      bonusGold: 0,
+      prevRankTitle: startRankTitle
     };
     setBattleReport(null);
+    setActiveProtocols([]);
+    activeProtocolsRef.current = [];
+    setWaveProtocolChoices(null);
+    pendingWaveTransitionRef.current = null;
+    setScanCharges(0);
+    setLastAnswerInfo(null);
+    setArcadeBanner(null);
+
     const resetHp = playerDataRef.current.maxHp || 100;
     const resetPlayerData = { ...playerDataRef.current, hp: resetHp };
     playerDataRef.current = resetPlayerData;
@@ -446,7 +579,7 @@ export default function App() {
       mode: targetMode
     });
     setIsPaused(false);
-    loadEncounter(fullQueue[0]);
+    loadEncounter(fullQueue[0], { isFirstEncounter: true });
     setScreen('battle');
   };
 
@@ -708,6 +841,7 @@ export default function App() {
       if (activeSetBonus?.key === 'shachiku') earnedGold += 120;
       if (activeSetBonus?.key === 'chuuni') earnedGold += 100;
       if (equippedVFX?.id === 'vfx_ur1') earnedGold += 150;
+      if (activeProtocolsRef.current.includes('devils_pact')) earnedGold = Math.floor(earnedGold * 1.5);
       if (enteredOverload) earnedGold = Math.floor(earnedGold * 0.5);
 
       const latest = playerDataRef.current;
@@ -719,48 +853,226 @@ export default function App() {
       const isNewBestSpeed = avgSpeed > 0 && (prevBest === 0 || avgSpeed < prevBest);
       const nextBestSpeed = isNewBestSpeed ? avgSpeed : prevBest;
 
+      // Evaluate hidden surprise achievements!
+      const newAchievements = evaluateRunAchievements({
+        existingIds: latest.achievements || [],
+        maxFlashStreak: stats.maxFlashStreak,
+        maxCombo: stats.maxCombo,
+        finalHp: newHp,
+        isOverload: enteredOverload,
+        correctCount: stats.correctCount,
+        totalAnswered: stats.totalAnswered,
+        damageTakenTotal: stats.damageTakenTotal,
+        goldenSlain: stats.goldenSlain,
+        nemesisSlainCount: stats.nemesisSlain.length,
+        usedDevilsPact: activeProtocolsRef.current.includes('devils_pact')
+      });
+      const achGold = newAchievements.reduce((s, a) => s + (a.rewardGold || 0), 0);
+      const achCores = newAchievements.reduce((s, a) => s + (a.rewardCores || 0), 0);
+      const mergedAchievements = Array.from(new Set([...(latest.achievements || []), ...newAchievements.map(a => a.id)]));
+
       const updatedData = {
         ...latest,
         hp: latest.maxHp || 100,
-        gold: (latest.gold || 0) + earnedGold,
+        gold: (latest.gold || 0) + earnedGold + achGold,
+        dataCores: (latest.dataCores || 0) + achCores,
+        achievements: mergedAchievements,
         bossKills: (latest.bossKills || 0) + 1,
         lastAvgSpeed: avgSpeed > 0 ? Number(avgSpeed.toFixed(2)) : (latest.lastAvgSpeed || 0),
         bestAvgSpeed: nextBestSpeed > 0 ? Number(nextBestSpeed.toFixed(2)) : 0
       };
       saveGame(updatedData);
 
+      const nextRankInfo = computeSkillProfile(updatedData);
+      const isRankUp = Boolean(stats.prevRankTitle && nextRankInfo.currentRank.title !== stats.prevRankTitle);
+
+      if (newAchievements.length > 0) {
+        sfx.playAchievement();
+        const firstAch = newAchievements[0];
+        triggerArcadeBanner({
+          kind: 'achievement',
+          badge: firstAch.badge,
+          title: firstAch.title,
+          subtitle: `+${firstAch.rewardGold} G${firstAch.rewardCores ? ` / +${firstAch.rewardCores} 資料核心` : ''}`
+        }, 3200);
+      }
+
+      vfxCanvasRef.current?.triggerCelebration(isRankUp ? 'UR' : 'SSR');
+
       setBattleReport({
         avgSpeed,
         prevAvgSpeed: latest.lastAvgSpeed || 0,
         isNewBestSpeed,
         flashCount: stats.flashCount,
+        maxCombo: stats.maxCombo,
+        goldenSlain: stats.goldenSlain,
+        activeProtocols: [...activeProtocolsRef.current],
+        newAchievements,
+        achGold,
+        achCores,
         correctCount: stats.correctCount,
         totalAnswered: stats.totalAnswered,
         levelUps: stats.levelUps,
         nemesisSlain: stats.nemesisSlain,
-        earnedGold: earnedGold + stats.battleGold,
+        earnedGold: earnedGold + stats.battleGold + achGold,
         bonusGold: stats.battleGold,
         isOverload: enteredOverload,
-        rankInfo: computeSkillProfile(updatedData)
+        isRankUp,
+        prevRankTitle: stats.prevRankTitle,
+        rankInfo: nextRankInfo
       });
 
       tts.stop();
+      setWaveProtocolChoices(null);
       setScreen('menu');
     } else {
       const nextEncounter = effectiveQueue[nextIndex];
-      if (nextEncounter.wave > waveState.currentWave) {
+      const waveChanged = nextEncounter.wave > waveState.currentWave;
+      if (waveChanged) {
         let waveHeal = 0;
         if (activeSetBonus?.key === 'cyber') waveHeal += 10;
         if (equippedChip?.id === 'chip_nomihodai') waveHeal += 8;
         if (waveHeal > 0) {
-          const healedHp = Math.min(playerDataRef.current.maxHp || 100, Math.max(0, newHp) + waveHeal);
+          const cap = activeProtocolsRef.current.includes('nano_overcharge') ? Math.max(playerDataRef.current.maxHp || 100, 130) : (playerDataRef.current.maxHp || 100);
+          const healedHp = Math.min(cap, Math.max(0, newHp) + waveHeal);
           if (healedHp !== newHp) {
             saveGame({ ...playerDataRef.current, hp: healedHp });
           }
         }
+        // Pause between waves for Roguelike 3-Choice Tactical Protocol Draft!
+        pendingWaveTransitionRef.current = {
+          effectiveQueue,
+          nextIndex,
+          nextEncounter,
+          enteredOverload
+        };
+        setWaveState(prev => ({ ...prev, queue: effectiveQueue, currentWave: nextEncounter.wave, currentIndex: nextIndex, overloadMode: enteredOverload }));
+        sfx.playSelect();
+        setWaveProtocolChoices(pickWaveProtocols(activeProtocolsRef.current, 3));
+        return;
       }
       setWaveState(prev => ({ ...prev, queue: effectiveQueue, currentWave: nextEncounter.wave, currentIndex: nextIndex, overloadMode: enteredOverload }));
-      loadEncounter(nextEncounter);
+      loadEncounter(nextEncounter, { waveChanged: false });
+    }
+  };
+
+  const handleSelectProtocol = (protocol) => {
+    const pending = pendingWaveTransitionRef.current;
+    pendingWaveTransitionRef.current = null;
+    setWaveProtocolChoices(null);
+    if (!protocol) {
+      if (pending) loadEncounter(pending.nextEncounter, { waveChanged: true });
+      return;
+    }
+
+    sfx.playSelect();
+    vfxCanvasRef.current?.triggerCelebration(protocol.rarity === 'UR' ? 'UR' : 'SSR');
+
+    const nextActive = [...activeProtocolsRef.current, protocol.id];
+    activeProtocolsRef.current = nextActive;
+    setActiveProtocols(nextActive);
+
+    const latest = playerDataRef.current;
+    if (protocol.id === 'quantum_scan') {
+      setScanCharges(c => c + 2);
+      showToast('👁️ 量子透視就緒！獲得 2 次主動「駭客掃描」技能', 'success');
+    } else if (protocol.id === 'instant_fever') {
+      setCombo((prev) => {
+        const boosted = prev + 3;
+        if (boosted > runStatsRef.current.maxCombo) runStatsRef.current.maxCombo = boosted;
+        if (prev < 5 && boosted >= 5) {
+          sfx.playFeverStart();
+          triggerArcadeBanner({
+            kind: 'fever',
+            code: 'OVERDRIVE IGNITED',
+            title: '🔥 FEVER MODE // 賞金 x2',
+            subtitle: '瞬爆狂熱引擎點火！全場雙倍金幣＋雙重交叉斬啟動'
+          }, 1300);
+        }
+        return boosted;
+      });
+      showToast('🔥 瞬爆狂熱引擎發動！Combo 立刻 +3！', 'success');
+    } else if (protocol.id === 'nano_overcharge') {
+      const cap = Math.max(latest.maxHp || 100, 130);
+      const nextHp = Math.min(cap, Math.max(0, latest.hp || 0) + 35);
+      saveGame({ ...latest, hp: nextHp });
+      sfx.playHeal();
+      vfxCanvasRef.current?.triggerHeal();
+      showToast(`🛡️ 奈米過充完成！護盾飆升至 ${nextHp}！`, 'success');
+    } else if (protocol.id === 'devils_pact') {
+      const nextHp = Math.max(1, (latest.hp || 100) - 20);
+      saveGame({ ...latest, hp: nextHp });
+      triggerScreenShake();
+      triggerImpactFlash('rose');
+      showToast('😈 惡魔契約成立！護盾 -20，本場通關金幣 +50%！', 'info');
+    } else {
+      showToast(`⚡ 已注入協議：【${protocol.name}】`, 'success');
+    }
+
+    if (pending) {
+      loadEncounter(pending.nextEncounter, { waveChanged: true });
+    }
+  };
+
+  const handleUseScanSkill = () => {
+    if (scanCharges <= 0 || isAnsweringRef.current || feedback.show || isPaused || !combatUI.data) return;
+
+    const type = combatUI.type;
+    if (type === 'vocab' || type === 'mcq' || type === 'reading' || type === 'potion') {
+      let options = [];
+      let correctIdx = -1;
+      if (type === 'vocab') {
+        options = combatUI.data.options || [];
+        const expected = combatUI.data.vocabMode === 'meaning' ? combatUI.data.usage : combatUI.data.answers?.[0];
+        correctIdx = options.findIndex(o => o === expected);
+      } else if (type === 'mcq' || type === 'potion') {
+        options = combatUI.data.options || [];
+        correctIdx = combatUI.data.correct;
+      } else if (type === 'reading') {
+        const qData = combatUI.data.questions?.[combatUI.readingStep];
+        options = qData?.options || [];
+        correctIdx = qData?.correct ?? -1;
+      }
+
+      const remainingWrong = options
+        .map((_, idx) => idx)
+        .filter(idx => idx !== correctIdx && !eliminatedOptions.includes(idx));
+
+      if (remainingWrong.length === 0) {
+        return showToast('干擾選項皆已清除完畢！', 'info');
+      }
+
+      const toRemove = shuffle(remainingWrong).slice(0, type === 'potion' ? 1 : 2);
+      setEliminatedOptions(prev => [...prev, ...toRemove]);
+      setScanCharges(c => Math.max(0, c - 1));
+      sfx.playSelect();
+      vfxCanvasRef.current?.triggerHeal(0.5, 0.45);
+      showToast(`👁️ 駭客掃描完成！已抹除 ${toRemove.length} 個干擾選項`, 'success');
+      return;
+    }
+
+    if (type === 'sort') {
+      const targetOrder = combatUI.data.correctOrder || [];
+      const emptyIdx = combatUI.slots.findIndex(s => s === null);
+      if (emptyIdx === -1) return;
+      const expectedPart = combatUI.data.parts[targetOrder[emptyIdx]];
+      const availIdx = (combatUI.data.available || []).findIndex(p => p === expectedPart);
+      if (availIdx !== -1) {
+        setScanCharges(c => Math.max(0, c - 1));
+        sfx.playSelect();
+        showToast(`👁️ 駭客掃描：已自動鎖定第 ${emptyIdx + 1} 格語塊！`, 'success');
+        handleSortClick(expectedPart, true, availIdx);
+      }
+      return;
+    }
+
+    if (type === 'type') {
+      if (scanHintRevealed) return showToast('此題已開啟量子解碼提示！', 'info');
+      setScanHintRevealed(true);
+      setShowTranslationHint(true);
+      setScanCharges(c => Math.max(0, c - 1));
+      sfx.playSelect();
+      showToast('👁️ 駭客掃描：已揭露首字解碼與目標句意！', 'success');
     }
   };
 
@@ -792,12 +1104,28 @@ export default function App() {
     }
 
     if (isCorrect) {
-      sfx.playHit();
+      const wasFever = combo >= 5;
       const newCombo = combatUI.type === 'potion' ? combo : combo + 1;
-      if (combatUI.type !== 'potion') setCombo(newCombo);
+      const isFeverNow = newCombo >= 5;
+      if (combatUI.type !== 'potion') {
+        setCombo(newCombo);
+        if (newCombo > runStatsRef.current.maxCombo) runStatsRef.current.maxCombo = newCombo;
+      }
 
-      const flashThreshold = getFlashThreshold(combatUI.type) + (activeSetBonus?.key === 'chuuni' ? 0.6 : 0);
+      const chronoExtra = activeProtocolsRef.current.includes('chrono_lock') ? 1.0 : 0;
+      const flashThreshold = getFlashThreshold(combatUI.type) + (activeSetBonus?.key === 'chuuni' ? 0.6 : 0) + chronoExtra;
       const isFlashRead = combatUI.type !== 'potion' && responseSec <= flashThreshold;
+
+      if (combatUI.type !== 'potion') {
+        if (isFlashRead) {
+          runStatsRef.current.flashStreak += 1;
+          if (runStatsRef.current.flashStreak > runStatsRef.current.maxFlashStreak) {
+            runStatsRef.current.maxFlashStreak = runStatsRef.current.flashStreak;
+          }
+        } else {
+          runStatsRef.current.flashStreak = 0;
+        }
+      }
 
       if (combatUI.type === 'potion' && equippedVFX?.id === 'vfx_highball') {
         heal = Math.floor(heal * 1.5);
@@ -811,13 +1139,20 @@ export default function App() {
       if (combatUI.type !== 'potion' && activeSetBonus?.key === 'mythic') {
         heal += 3;
       }
-      pData.hp = Math.min(pData.maxHp || 100, (pData.hp || 0) + heal);
+      if (combatUI.type !== 'potion' && activeProtocolsRef.current.includes('aegis_surge')) {
+        heal += 8;
+      }
+      const hpCap = activeProtocolsRef.current.includes('nano_overcharge')
+        ? Math.max(pData.maxHp || 100, 130)
+        : (pData.maxHp || 100);
+      pData.hp = Math.min(hpCap, (pData.hp || 0) + heal);
 
       let questionGold = 0;
       let luckyBonus = false;
       let defeatedNemesis = false;
       let reachedLv3 = false;
       let clearedMistake = false;
+      let goldenCoreDropped = false;
 
       if (combatUI.type !== 'potion') {
         runStatsRef.current.correctCount += 1;
@@ -876,6 +1211,26 @@ export default function App() {
         if (equippedVFX?.id === 'vfx_n_mos') {
           questionGold += 2;
         }
+
+        // FEVER Overdrive 2x gold multiplier!
+        if (isFeverNow) {
+          questionGold *= 2;
+        }
+        // Roguelike Gold Overclock 2x multiplier!
+        if (activeProtocolsRef.current.includes('gold_overclock')) {
+          questionGold *= 2;
+        }
+
+        // Golden Glitch Jackpot!
+        if (combatUI.isGolden) {
+          questionGold += 80;
+          runStatsRef.current.bonusGold += 80;
+          runStatsRef.current.goldenSlain += 1;
+          if (Math.random() < 0.25) {
+            pData.dataCores = (pData.dataCores || 0) + 1;
+            goldenCoreDropped = true;
+          }
+        }
       }
 
       if (combatUI.type !== 'potion' && combatUI.data) {
@@ -924,46 +1279,97 @@ export default function App() {
         runStatsRef.current.battleGold += questionGold;
       }
 
-      // Prioritized, non-colliding toast notifications
-      if (defeatedNemesis) {
-        showToast(`⚔️ 宿敵討伐成功！獲得雙倍突破賞金 +30 G！`, "success");
-      } else if (reachedLv3) {
-        showToast(`👑 完全掌握解鎖！此題已達 Lv.3 直覺反射`, "success");
-      } else if (clearedMistake) {
-        showToast("✅ 已攻克錯題！自動移出錯誤日誌", "success");
-      } else if (luckyBonus) {
-        showToast("⚡ 紫電一閃觸發！額外 +12 G 閃電紅包", "success");
-      }
-
+      // Dynamic Sound Engine 2.0 + Canvas 2D Particle VFX!
+      const isBigHit = Boolean(isFlashRead || luckyBonus || combatUI.isGolden || defeatedNemesis || isFeverNow);
       if (combatUI.type === 'potion') {
+        sfx.playHeal();
         triggerDamageNumber(`🛡️ +${heal}`, false, true);
         triggerFx('heal');
+        triggerImpactFlash('emerald');
+        vfxCanvasRef.current?.triggerHeal(0.5, 0.28);
       } else {
-        const prefix = isFlashRead || luckyBonus ? '⚡ ' : '';
-        triggerDamageNumber(`${prefix}+${questionGold} G`, isFlashRead || luckyBonus || questionGold >= 20);
-        if (isFlashRead || luckyBonus || waveState.currentWave === 3) triggerScreenShake();
+        sfx.playHit(newCombo, isBigHit, isFeverNow);
+        setTimeout(() => sfx.playShatter(), 110);
+        setKilledMonster(true);
+
+        const prefix = combatUI.isGolden ? '💎 ' : (isFlashRead || luckyBonus || isFeverNow ? '⚡ ' : '');
+        triggerDamageNumber(`${prefix}+${questionGold} G`, isBigHit || questionGold >= 20);
+        if (isBigHit || waveState.currentWave === 3) triggerScreenShake();
+        triggerImpactFlash(combatUI.isGolden || isFlashRead ? 'gold' : 'white');
+
+        vfxCanvasRef.current?.triggerAttack({
+          style: equippedVFX?.id || 'default',
+          isCrit: isBigHit,
+          isFever: isFeverNow,
+          isGolden: Boolean(combatUI.isGolden),
+          x: 0.5,
+          y: 0.27
+        });
+
+        if (combatUI.isGolden) {
+          vfxCanvasRef.current?.triggerCoinRain(34);
+          sfx.playCoinBurst(8);
+        } else if (isFeverNow || isFlashRead) {
+          vfxCanvasRef.current?.triggerCoinRain(10);
+        }
+
+        if (!wasFever && isFeverNow) {
+          sfx.playFeverStart();
+          vfxCanvasRef.current?.triggerCelebration('SSR');
+          triggerArcadeBanner({
+            kind: 'fever',
+            code: 'OVERDRIVE IGNITED',
+            title: '🔥 FEVER MODE // 賞金 x2',
+            subtitle: '連續 5 斬超頻啟動！雙倍賞金＋雙重交叉斬全開'
+          }, 1250);
+        }
+
         if (combatUI.type === 'vocab') triggerFx('slash');
         else if (combatUI.type === 'sort') triggerFx('shield');
         else if (combatUI.type === 'type') triggerFx('magic');
         else triggerFx('slash');
       }
-      saveGame(pData);
+
+      // Prioritized, non-colliding toast notifications
+      if (combatUI.isGolden) {
+        showToast(`💎 擊破黃金變異體！大獎 +80G${goldenCoreDropped ? ' ＋掉落 1 顆資料核心！' : ' 金幣雨噴發！'}`, 'success');
+      } else if (defeatedNemesis) {
+        showToast(`⚔️ 宿敵討伐成功！獲得雙倍突破賞金 +30 G！`, 'success');
+      } else if (reachedLv3) {
+        showToast(`👑 完全掌握解鎖！此題已達 Lv.3 直覺反射`, 'success');
+      } else if (clearedMistake) {
+        showToast('✅ 已攻克錯題！自動移出錯誤日誌', 'success');
+      } else if (luckyBonus) {
+        showToast('⚡ 紫電一閃觸發！額外 +12 G 閃電紅包', 'success');
+      }
+
       if (mistakeInfo) {
+        setLastAnswerInfo({
+          q: mistakeInfo.q || '',
+          a: mistakeInfo.a || '',
+          exp: mistakeInfo.exp || '',
+          example: mistakeInfo.example || '',
+          exampleZh: mistakeInfo.exampleZh || ''
+        });
+      }
+
+      saveGame(pData);
+      const shouldSkipBlockingModal = flowMode && combatUI.type !== 'reading';
+      if (mistakeInfo && !shouldSkipBlockingModal) {
         answerTimerRef.current = setTimeout(() => {
           answerTimerRef.current = null;
           isAnsweringRef.current = false;
           setIsAnswering(false);
-          setFeedback({ show: true, isWrong: false, damageTaken: 0, text: mistakeInfo.exp || '', correct: mistakeInfo.a || '', example: mistakeInfo.example || '', exampleZh: mistakeInfo.exampleZh || '' });
-        }, 800);
+          setFeedback({ show: true, isWrong: false, isReviewOnly: false, damageTaken: 0, text: mistakeInfo.exp || '', correct: mistakeInfo.a || '', example: mistakeInfo.example || '', exampleZh: mistakeInfo.exampleZh || '' });
+        }, 720);
       } else {
         answerTimerRef.current = setTimeout(() => {
           answerTimerRef.current = null;
           handleNext(pData.hp);
-        }, 800);
+        }, combatUI.isGolden ? 820 : 600);
       }
     } else {
-      sfx.playError();
-      triggerScreenShake();
+      runStatsRef.current.flashStreak = 0;
 
       let protectedCombo = false;
       if (equippedChip?.id === 'chip_r_anime' && !waveState.comboShieldUsed && combo > 0) {
@@ -997,6 +1403,12 @@ export default function App() {
         showToast("🛡️ 量子死線防禦發動！強制保留 1 點護盾！", "success");
       }
 
+      runStatsRef.current.damageTakenTotal += dmgTaken;
+      sfx.playError(dmgTaken >= 20);
+      triggerScreenShake();
+      triggerImpactFlash('rose');
+      vfxCanvasRef.current?.triggerDamage();
+
       pData.hp = Math.max(0, (pData.hp || 0) - dmgTaken);
       let becameNemesis = false;
       if (combatUI.type !== 'potion' && combatUI.data) {
@@ -1022,15 +1434,20 @@ export default function App() {
       saveGame(pData);
       isAnsweringRef.current = false;
       setIsAnswering(false);
-      setFeedback({ show: true, isWrong: true, damageTaken: dmgTaken, text: mistakeInfo?.exp || '指令錯誤', correct: mistakeInfo?.a || '', example: mistakeInfo?.example || '', exampleZh: mistakeInfo?.exampleZh || '' });
+      setFeedback({ show: true, isWrong: true, isReviewOnly: false, damageTaken: dmgTaken, text: mistakeInfo?.exp || '指令錯誤', correct: mistakeInfo?.a || '', example: mistakeInfo?.example || '', exampleZh: mistakeInfo?.exampleZh || '' });
     }
   };
 
   const handleAcknowledgeFeedback = () => {
     tts.stop();
+    const isReviewOnly = Boolean(feedback.isReviewOnly);
     const wasWrong = feedback.isWrong;
     const shouldRequeue = wasWrong && combatUI.type !== 'potion';
-    setFeedback({ show: false, damageTaken: 0, text: '', correct: '', example: '', exampleZh: '', isWrong: false });
+    setFeedback({ show: false, damageTaken: 0, text: '', correct: '', example: '', exampleZh: '', isWrong: false, isReviewOnly: false });
+    if (isReviewOnly) {
+      setCombatUI(prev => ({ ...prev, startTime: Date.now() }));
+      return;
+    }
     handleNext(playerDataRef.current.hp, shouldRequeue);
   };
 
@@ -1137,7 +1554,19 @@ export default function App() {
 
     if (idx === qData.correct) {
       if (combatUI.readingStep < combatUI.data.questions.length - 1) {
-        sfx.playHit();
+        const nextC = combo + 1;
+        setCombo(nextC);
+        if (nextC > runStatsRef.current.maxCombo) runStatsRef.current.maxCombo = nextC;
+        sfx.playHit(nextC, nextC >= 5, nextC >= 5);
+        vfxCanvasRef.current?.triggerAttack({
+          style: equippedVFX?.id || 'default',
+          isCrit: nextC >= 5,
+          isFever: nextC >= 5,
+          x: 0.5,
+          y: 0.22
+        });
+        triggerImpactFlash('white');
+        setEliminatedOptions([]);
         setCombatUI(prev => ({ ...prev, readingStep: prev.readingStep + 1 }));
         triggerFx('slash');
       } else {
@@ -1160,12 +1589,18 @@ export default function App() {
   const handleRestartBattle = () => {
     clearAnswerTimer();
     setIsPaused(false);
-    setFeedback({ show: false, damageTaken: 0, text: '', correct: '', example: '', exampleZh: '', isWrong: false });
+    setWaveProtocolChoices(null);
+    pendingWaveTransitionRef.current = null;
+    setFeedback({ show: false, damageTaken: 0, text: '', correct: '', example: '', exampleZh: '', isWrong: false, isReviewOnly: false });
     startWaveRun(waveState.mode);
   };
   const handleSurrender = () => {
     clearAnswerTimer();
-    setIsPaused(false); setFeedback({ show: false, damageTaken: 0, text: '', correct: '', example: '', exampleZh: '', isWrong: false });
+    setIsPaused(false);
+    setWaveProtocolChoices(null);
+    pendingWaveTransitionRef.current = null;
+    setArcadeBanner(null);
+    setFeedback({ show: false, damageTaken: 0, text: '', correct: '', example: '', exampleZh: '', isWrong: false, isReviewOnly: false });
     tts.stop();
     saveGame({ ...playerDataRef.current, hp: playerDataRef.current.maxHp || 100 });
     showToast("已安全撤退至主終端。", "info"); setScreen('menu');
@@ -1192,6 +1627,7 @@ export default function App() {
     const streakGold = 200 + Math.min(nextStreak - 1, 5) * 20;
     const bonusCore = nextStreak > 0 && nextStreak % 3 === 0 ? 1 : 0;
     sfx.playRareChime(bonusCore > 0);
+    vfxCanvasRef.current?.triggerCoinRain(20);
     saveGame({
       ...playerData,
       lastLoginDate: today,
@@ -1361,6 +1797,8 @@ export default function App() {
         sfx.playUpgradeGlitch();
         setGachaState(prev => ({ ...prev, status: 'upgrading', displayRarity: highestRarity }));
         triggerScreenShake();
+        triggerImpactFlash('white');
+        vfxCanvasRef.current?.triggerCelebration(highestRarity);
       }, chargeDuration - 900);
       gachaTimersRef.current.push(upTimer);
     }
@@ -1379,8 +1817,12 @@ export default function App() {
 
     if (pending.highestRarity === 'UR' || pending.highestRarity === 'SSR') {
       sfx.playRareChime(pending.highestRarity === 'UR');
+      triggerScreenShake();
+      triggerImpactFlash(pending.highestRarity === 'UR' ? 'gold' : 'white');
+      vfxCanvasRef.current?.triggerCelebration(pending.highestRarity);
     } else {
-      sfx.playHit();
+      sfx.playHit(3, false, false);
+      vfxCanvasRef.current?.triggerCelebration('R');
     }
 
     setGachaState(prev => ({ ...prev, status: 'revealed', displayRarity: pending.highestRarity }));
@@ -1462,9 +1904,9 @@ export default function App() {
   };
 
   const getComboStyle = () => {
-    if (combo >= 6) return 'text-red-500 drop-shadow-[0_0_12px_red] scale-125 animate-pulse';
+    if (combo >= 5) return 'text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-rose-400 to-cyan-300 drop-shadow-[0_0_14px_rgba(251,191,36,0.9)] scale-125 animate-pulse';
     if (combo >= 3) return 'text-yellow-400 drop-shadow-[0_0_8px_yellow] scale-110';
-    return 'text-white scale-100 opacity-80';
+    return 'text-white scale-100 opacity-85';
   };
 
   const renderVFX = () => {
@@ -1475,8 +1917,8 @@ export default function App() {
     const extraIcon = equippedVFX?.extra;
 
     if (combatFx === 'slash') return (
-      <div className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-1 z-0 rounded-full flex items-center justify-center ${vfxClass}`} style={{ animation: 'slash-cut 0.4s ease-out forwards' }}>
-        {extraIcon && <span className="absolute text-5xl animate-ping opacity-80" style={{ transform: 'rotate(30deg)' }}>{extraIcon}</span>}
+      <div className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-1.5 z-0 rounded-full flex items-center justify-center ${vfxClass}`} style={{ animation: 'slash-cut 0.42s ease-out forwards' }}>
+        {extraIcon && <span className="absolute text-5xl animate-ping opacity-90" style={{ transform: 'rotate(30deg)' }}>{extraIcon}</span>}
       </div>
     );
     if (combatFx === 'shield') return <Hexagon size={150} className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-0 ${shieldClass}`} style={{ animation: 'shield-burst 0.5s ease-out forwards' }} />;
@@ -1494,19 +1936,66 @@ export default function App() {
     (playerData.mistakeCounts?.[combatUI.data.id] || 0) >= 2 &&
     (masteryObj[combatUI.data.id] || 0) === 0;
   const isBossBattle = screen === 'battle' && waveState.currentWave === 3 && combatUI.type !== 'potion';
-  const ambientGlowStyle = isNemesisBattle || isBossBattle
-    ? 'radial-gradient(circle at 50% 30%, rgba(244, 63, 94, 0.24) 0%, rgba(153, 27, 27, 0.08) 45%, transparent 75%)'
-    : (screen === 'battle' && combo >= 3
-      ? 'radial-gradient(circle at 50% 30%, rgba(251, 191, 36, 0.2) 0%, rgba(245, 158, 11, 0.06) 45%, transparent 75%)'
-      : 'radial-gradient(circle at 50% 28%, rgba(6, 182, 212, 0.18) 0%, rgba(16, 185, 129, 0.05) 45%, transparent 75%)');
+  const isFeverActive = screen === 'battle' && combo >= 5;
+  const activeSetTheme = (activeSetBonus && SET_THEMES[activeSetBonus.key]) || (equippedVFX?.set && SET_THEMES[equippedVFX.set]) || null;
+
+  const ambientThemeKey = isFeverActive
+    ? 'fever'
+    : (isNemesisBattle || isBossBattle)
+      ? 'boss'
+      : (activeSetTheme ? activeSetTheme.ambient : 'default');
+
+  const ambientGlowStyle = isFeverActive
+    ? 'radial-gradient(circle at 50% 28%, rgba(251, 191, 36, 0.28) 0%, rgba(244, 63, 94, 0.16) 45%, transparent 78%)'
+    : isNemesisBattle || isBossBattle
+      ? 'radial-gradient(circle at 50% 30%, rgba(244, 63, 94, 0.26) 0%, rgba(153, 27, 27, 0.1) 45%, transparent 75%)'
+      : (activeSetTheme
+        ? activeSetTheme.glow
+        : (screen === 'battle' && combo >= 3
+          ? 'radial-gradient(circle at 50% 30%, rgba(251, 191, 36, 0.2) 0%, rgba(245, 158, 11, 0.06) 45%, transparent 75%)'
+          : 'radial-gradient(circle at 50% 28%, rgba(6, 182, 212, 0.18) 0%, rgba(16, 185, 129, 0.05) 45%, transparent 75%)'));
+
+  const handleGachaChargeTap = (boost, rarity) => {
+    sfx.playGachaTap(boost);
+    const color = rarity === 'UR' ? '#f43f5e' : (rarity === 'SSR' ? '#fbbf24' : (rarity === 'R' ? '#c084fc' : '#22d3ee'));
+    vfxCanvasRef.current?.triggerGachaChargePulse(color, boost);
+  };
 
   return (
-    <div className={`h-screen h-[100dvh] min-h-screen bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x border-cyan-900/50 relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''}`}>
+    <div className={`h-screen h-[100dvh] min-h-screen bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50'} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''}`}>
 
       {/* Cyber Atmosphere Layers */}
-      <div className="absolute inset-0 pointer-events-none z-0 cyber-grid-bg" />
+      <div className={`absolute inset-0 pointer-events-none z-0 ${isFeverActive ? 'cyber-grid-fever' : 'cyber-grid-bg'}`} />
       <div className="absolute inset-0 pointer-events-none z-0 transition-all duration-700" style={{ background: ambientGlowStyle }} />
       <div className="absolute inset-0 pointer-events-none z-0 cyber-scanlines opacity-70" />
+
+      {/* Fever Overdrive Pulsing Neon Edge Vignette */}
+      {isFeverActive && (
+        <div
+          className="absolute inset-0 pointer-events-none z-20"
+          style={{ animation: 'fever-edge 1.2s ease-in-out infinite' }}
+        />
+      )}
+
+      {/* High-DPI 60fps Canvas 2D VFX & Ambient Particle Engine */}
+      <BattleVFXCanvas ref={vfxCanvasRef} ambientTheme={ambientThemeKey} />
+
+      {/* Brief Full-Screen Impact Flash */}
+      {impactFlash && (
+        <div
+          key={impactFlash.id}
+          className={`absolute inset-0 pointer-events-none z-[75] ${
+            impactFlash.color === 'gold'
+              ? 'bg-amber-300/45'
+              : impactFlash.color === 'rose'
+                ? 'bg-rose-600/45'
+                : impactFlash.color === 'emerald'
+                  ? 'bg-emerald-400/35'
+                  : 'bg-cyan-100/35'
+          }`}
+          style={{ animation: 'impact-flash-fade 0.24s ease-out forwards' }}
+        />
+      )}
 
       <style>{`
         @keyframes ring-spin-right { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
@@ -1515,8 +2004,8 @@ export default function App() {
         @keyframes flash-white { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
         @keyframes card-pop { 0% { transform: scale(0) translateY(100px) rotate(-10deg); opacity: 0; } 70% { transform: scale(1.08) translateY(-10px) rotate(2deg); opacity: 1; } 100% { transform: scale(1) translateY(0) rotate(0deg); opacity: 1; } }
         @keyframes text-glow { 0%, 100% { text-shadow: 0 0 10px currentColor, 0 0 20px currentColor; } 50% { text-shadow: 0 0 25px currentColor, 0 0 40px currentColor; } }
-        @keyframes camera-shake { 0%, 100% { transform: translate(0,0); } 20% { transform: translate(-5px, 5px) scale(1.02); } 40% { transform: translate(5px, -5px) scale(1.02); } 60% { transform: translate(-3px, -3px) scale(1.01); } 80% { transform: translate(3px, 3px) scale(1.01); } }
-        @keyframes damage-float { 0% { transform: translateY(0) scale(1); opacity: 1; } 10% { transform: translateY(-20px) scale(1.5); } 100% { transform: translateY(-80px) scale(1); opacity: 0; } }
+        @keyframes camera-shake { 0%, 100% { transform: translate(0,0); } 20% { transform: translate(-6px, 5px) scale(1.02); } 40% { transform: translate(6px, -5px) scale(1.02); } 60% { transform: translate(-4px, -3px) scale(1.01); } 80% { transform: translate(4px, 3px) scale(1.01); } }
+        @keyframes damage-float { 0% { transform: translateY(0) scale(1); opacity: 1; } 10% { transform: translateY(-20px) scale(1.5); } 100% { transform: translateY(-85px) scale(1); opacity: 0; } }
         @keyframes shake-error { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 50% { transform: translateX(8px); } 75% { transform: translateX(-8px); } }
         @keyframes slash-cut { 0% { width: 0; opacity: 1; transform: rotate(-30deg) scale(1); } 50% { width: 150%; opacity: 1; transform: rotate(-30deg) scale(1.5); } 100% { width: 180%; opacity: 0; transform: rotate(-30deg) scale(2); } }
         @keyframes shield-burst { 0% { transform: scale(0); opacity: 1; } 100% { transform: scale(3); opacity: 0; border-width: 2px; } }
@@ -1526,17 +2015,20 @@ export default function App() {
 
       {/* --- Toast --- */}
       <div className={`absolute top-4 left-1/2 -translate-x-1/2 z-[100] transition-all duration-300 pointer-events-none w-[90%] max-w-sm ${toast.visible ? 'translate-y-0 opacity-100' : '-translate-y-10 opacity-0'}`}>
-        <div className={`px-5 py-4 rounded-xl font-bold shadow-2xl flex items-center justify-center gap-2 ${toast.type === 'error' ? 'bg-red-600/95 text-white' : (toast.type === 'success' ? 'bg-green-600/95 text-white' : 'bg-cyan-600/95 text-white')}`}>
-          {toast.type === 'error' ? <AlertTriangle size={20} /> : <Info size={20} />}
-          <span className="text-center">{toast.message}</span>
+        <div className={`px-5 py-3.5 rounded-xl font-bold shadow-2xl flex items-center justify-center gap-2 ${toast.type === 'error' ? 'bg-red-600/95 text-white' : (toast.type === 'success' ? 'bg-green-600/95 text-white' : 'bg-cyan-600/95 text-white')}`}>
+          {toast.type === 'error' ? <AlertTriangle size={18} /> : <Info size={18} />}
+          <span className="text-center text-sm">{toast.message}</span>
         </div>
       </div>
+
+      {/* --- Arcade Cut-In Banner (WARNING / NEMESIS / GOLDEN / FEVER / ACHIEVEMENT) --- */}
+      <ArcadeBanner banner={arcadeBanner} onDismiss={() => setArcadeBanner(null)} />
 
       {/* --- 神速直覺 Cut-in 橫幅 --- */}
       {flashCutIn && (
         <div
           key={flashCutIn.id}
-          className="absolute top-28 inset-x-0 z-[90] pointer-events-none flex justify-center overflow-hidden"
+          className="absolute top-28 inset-x-0 z-[80] pointer-events-none flex justify-center overflow-hidden"
         >
           <div
             className="w-full py-2 px-4 bg-gradient-to-r from-amber-500/95 via-yellow-400/95 to-cyan-400/95 text-black font-black text-xs sm:text-sm tracking-widest uppercase shadow-[0_0_25px_rgba(251,191,36,0.8)] border-y-2 border-white flex items-center justify-center gap-2 font-cyber"
@@ -1547,13 +2039,21 @@ export default function App() {
         </div>
       )}
 
-      {/* --- 抽卡動態展示 (支援 10 連與變色昇格) --- */}
+      {/* --- 波次間 Roguelike 駭客協議三選一 --- */}
+      <WaveProtocolModal
+        nextWave={waveState.currentWave}
+        choices={waveProtocolChoices}
+        onSelect={handleSelectProtocol}
+      />
+
+      {/* --- 抽卡動態展示 (支援 10 連、變色昇格與粒子爆裂) --- */}
       <GachaModal
         gachaState={gachaState}
         currentRarityConfig={currentRarityConfig}
         getRarityConfig={getRarityConfig}
         closeGacha={closeGacha}
         skipGacha={skipGacha}
+        onChargeTap={handleGachaChargeTap}
       />
 
       {/* --- 戰後大腦語譯戰報 --- */}
@@ -1590,16 +2090,16 @@ export default function App() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <span className={`text-[11px] font-black flex items-center gap-1 shrink-0 ${screen === 'battle' && waveState.overloadMode ? 'text-rose-400 animate-pulse' : 'text-cyan-400'}`}>
-            <Shield size={12} /> {screen === 'battle' && waveState.overloadMode ? '過載續戰' : '護盾'}
+          <span className={`text-[11px] font-black flex items-center gap-1 shrink-0 ${screen === 'battle' && waveState.overloadMode ? 'text-rose-400 animate-pulse' : ((playerData.hp || 0) > (playerData.maxHp || 100) ? 'text-amber-300' : 'text-cyan-400')}`}>
+            <Shield size={12} /> {screen === 'battle' && waveState.overloadMode ? '過載續戰' : ((playerData.hp || 0) > (playerData.maxHp || 100) ? '過充護盾' : '護盾')}
           </span>
-          <div className={`flex-1 bg-gray-800 h-2.5 rounded-full overflow-hidden border relative ${screen === 'battle' && waveState.overloadMode ? 'border-rose-700' : 'border-cyan-900'}`}>
+          <div className={`flex-1 bg-gray-800 h-2.5 rounded-full overflow-hidden border relative ${screen === 'battle' && waveState.overloadMode ? 'border-rose-700' : ((playerData.hp || 0) > (playerData.maxHp || 100) ? 'border-amber-400' : 'border-cyan-900')}`}>
             <div
-              className={`h-full transition-all duration-300 ${screen === 'battle' && waveState.overloadMode ? 'bg-rose-500' : 'bg-gradient-to-r from-cyan-500 to-emerald-400'}`}
-              style={{ width: `${(Math.max(0, playerData.hp || 0) / (playerData.maxHp || 100)) * 100}%` }}
+              className={`h-full transition-all duration-300 ${screen === 'battle' && waveState.overloadMode ? 'bg-rose-500' : ((playerData.hp || 0) > (playerData.maxHp || 100) ? 'bg-gradient-to-r from-emerald-400 via-cyan-300 to-amber-300' : 'bg-gradient-to-r from-cyan-500 to-emerald-400')}`}
+              style={{ width: `${Math.min(100, (Math.max(0, playerData.hp || 0) / (playerData.maxHp || 100)) * 100)}%` }}
             />
           </div>
-          <span className="text-[10px] font-mono text-gray-400 shrink-0">{Math.max(0, playerData.hp || 0)}/{playerData.maxHp || 100}</span>
+          <span className={`text-[10px] font-mono shrink-0 ${(playerData.hp || 0) > (playerData.maxHp || 100) ? 'text-amber-300 font-black' : 'text-gray-400'}`}>{Math.max(0, playerData.hp || 0)}/{playerData.maxHp || 100}</span>
         </div>
       </header>
 
@@ -1666,9 +2166,9 @@ export default function App() {
             <div className="flex-1 flex flex-col items-center justify-center py-2 relative min-h-[190px]">
               {/* Rotating Holographic Neural Core */}
               <div className="relative flex items-center justify-center w-40 h-40">
-                <div className="absolute inset-0 rounded-full border border-dashed border-cyan-500/40" style={{ animation: 'ring-spin-right 22s linear infinite' }} />
-                <div className="absolute inset-3 rounded-full border-2 border-dotted border-emerald-400/35" style={{ animation: 'ring-spin-left 15s linear infinite' }} />
-                <div className="absolute inset-6 rounded-full bg-gradient-to-br from-cyan-950/90 via-gray-900 to-blue-950/90 border border-cyan-500/60 shadow-[0_0_35px_rgba(6,182,212,0.3)] flex flex-col items-center justify-center text-center p-2">
+                <div className={`absolute inset-0 rounded-full border border-dashed ${activeSetTheme ? activeSetTheme.ring1 : 'border-cyan-500/40'}`} style={{ animation: 'ring-spin-right 22s linear infinite' }} />
+                <div className={`absolute inset-3 rounded-full border-2 border-dotted ${activeSetTheme ? activeSetTheme.ring2 : 'border-emerald-400/35'}`} style={{ animation: 'ring-spin-left 15s linear infinite' }} />
+                <div className={`absolute inset-6 rounded-full bg-gradient-to-br from-cyan-950/90 via-gray-900 to-blue-950/90 border ${activeSetTheme ? activeSetTheme.border : 'border-cyan-500/60'} shadow-[0_0_35px_rgba(6,182,212,0.3)] flex flex-col items-center justify-center text-center p-2`}>
                   <span className="text-3xl leading-none mb-1 drop-shadow-[0_0_12px_rgba(255,255,255,0.4)]">{skillProfile.currentRank.badge}</span>
                   <span className="text-[11px] font-black text-cyan-200 leading-tight">{skillProfile.currentRank.title}</span>
                   <span className="text-[10px] font-bold text-cyan-400/90 mt-0.5">{skillProfile.xp} XP</span>
@@ -1693,13 +2193,18 @@ export default function App() {
                   {(playerData.nemesisSlainCount || 0) > 0 && (
                     <span className="px-2 py-0.5 rounded bg-rose-950/70 border border-rose-700/60 text-rose-300">⚔️ {playerData.nemesisSlainCount}</span>
                   )}
+                  {(playerData.achievements || []).length > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-yellow-950/70 border border-yellow-600/60 text-yellow-300">
+                      🏆 {(playerData.achievements || []).length}/{HIDDEN_ACHIEVEMENTS.length}
+                    </span>
+                  )}
                 </div>
               </div>
 
               {activeSetBonus && (
-                <div className="mt-2 bg-cyan-950/50 border border-cyan-600/50 px-3 py-1.5 rounded-full flex items-center gap-1.5 text-[11px]">
+                <div className={`mt-2 bg-cyan-950/60 border ${activeSetTheme ? activeSetTheme.border : 'border-cyan-600/50'} px-3 py-1.5 rounded-full flex items-center gap-1.5 text-[11px] holo-foil`}>
                   <Layers size={13} className="text-cyan-300 shrink-0" />
-                  <span className="text-cyan-200 font-black">{activeSetBonus.name}</span>
+                  <span className="text-cyan-200 font-black">{activeSetTheme ? activeSetTheme.badge : activeSetBonus.name}</span>
                 </div>
               )}
             </div>
@@ -1712,6 +2217,7 @@ export default function App() {
                     <span className="text-emerald-300 font-black">{currentTierObj.label}</span>
                     <span>•</span>
                     <span className="text-cyan-300 font-black">{currentModeObj.label}</span>
+                    {flowMode && <span className="text-amber-300">• ⚡連斬</span>}
                     {relaxedMode && <span className="text-emerald-400">• ☕休閒</span>}
                     {vocabHintEnabled && <span className="text-cyan-400">• 💡提示</span>}
                   </div>
@@ -1804,6 +2310,13 @@ export default function App() {
 
                   {/* 輔助開關 */}
                   <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleFlowMode}
+                      className={`col-span-2 p-2.5 rounded-xl text-xs font-bold border transition-colors ${flowMode ? 'bg-amber-950/70 border-amber-400 text-amber-200' : 'bg-gray-950 border-gray-800 text-gray-400'}`}
+                    >
+                      {flowMode ? '⚡ 連斬不斷流：開（答對直進下一題，底部可隨時查詳解）' : '📖 逐題解析模式：答對也顯示詳解彈窗'}
+                    </button>
                     <button
                       type="button"
                       onClick={toggleVocabHint}
@@ -2087,6 +2600,11 @@ export default function App() {
 
              {isNonPotion && stage && (
                <div className="flex flex-wrap items-center justify-center gap-1.5 mb-1.5 z-10 shrink-0">
+                 {isFeverActive && (
+                   <span className="text-[10px] font-black font-cyber px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-500 to-rose-500 text-black shadow-[0_0_12px_rgba(251,191,36,0.75)] animate-pulse">
+                     🔥 FEVER 2X GOLD
+                   </span>
+                 )}
                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-gray-900 text-gray-300 border border-gray-700">
                    難度 Lv.{tier}
                  </span>
@@ -2106,18 +2624,47 @@ export default function App() {
                          : `${equippedChip.icon} ${equippedChip.item}`}
                    </span>
                  )}
+                 {activeProtocols.length > 0 && (
+                   <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-purple-950/80 text-purple-200 border border-purple-500/60 flex items-center gap-1">
+                     <Cpu size={10} /> 協議×{activeProtocols.length}
+                   </span>
+                 )}
                  {isNemesis && (
                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-rose-950 text-rose-200 border border-rose-500 animate-pulse flex items-center gap-1">
                      <Swords size={11} /> 宿敵警報（曾錯 {currentFailCnt} 次・擊破 +30G）
                    </span>
                  )}
+                 {combatUI.isGolden && (
+                   <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-amber-950 text-yellow-300 border border-yellow-400 animate-pulse">
+                     💎 黃金變異體・擊破 +80G
+                   </span>
+                 )}
                </div>
              )}
 
-             <div className={`flex-1 min-h-0 overflow-y-auto flex flex-col transition-opacity duration-300 ${isPaused || feedback.show || isAnswering ? 'opacity-20 pointer-events-none' : 'opacity-100'}`}>
+             {/* 主動駭客掃描技能快捷鈕 */}
+             {scanCharges > 0 && !isPaused && !feedback.show && (
+               <div className="flex justify-center mb-1.5 z-10 shrink-0">
+                 <button
+                   type="button"
+                   onClick={handleUseScanSkill}
+                   disabled={isAnswering}
+                   className="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 border border-cyan-300 text-white text-xs font-black flex items-center gap-1.5 shadow-[0_0_18px_rgba(34,211,238,0.55)] active:scale-95 transition-transform disabled:opacity-50"
+                 >
+                   <Eye size={13} /> 啟動量子掃描技能（剩餘 {scanCharges} 次）
+                 </button>
+               </div>
+             )}
+
+             <div className={`flex-1 min-h-0 overflow-y-auto flex flex-col transition-opacity duration-200 ${isPaused || feedback.show ? 'opacity-20 pointer-events-none' : 'opacity-100'}`}>
                <div className={`relative shrink-0 flex flex-col items-center justify-center ${combatUI.type === 'reading' ? 'py-1 mb-2' : 'my-auto min-h-[165px]'}`}>
-                 <div className="absolute top-0 right-1 flex flex-col items-end z-20 pointer-events-none transition-all duration-300">
-                   {combo > 1 && (<div className={`font-black font-cyber italic transition-all duration-200 ${getComboStyle()}`}><span className="text-3xl">{combo}</span> <span className="text-sm">COMBO</span></div>)}
+                 <div className="absolute top-11 right-1 flex flex-col items-end z-20 pointer-events-none transition-all duration-300">
+                   {combo > 1 && (
+                     <div className={`font-black font-cyber italic transition-all duration-200 flex flex-col items-end ${getComboStyle()}`}>
+                       <div><span className="text-3xl">{combo}</span> <span className="text-sm">COMBO</span></div>
+                       {isFeverActive && <span className="text-[9px] tracking-widest bg-amber-400 text-black px-1.5 py-0.5 rounded font-black -mt-1">OVERDRIVE</span>}
+                     </div>
+                   )}
                  </div>
 
                  {(() => {
@@ -2128,15 +2675,18 @@ export default function App() {
                          const remaining = Math.max(0, totalQ - combatUI.readingStep - (isHitNow ? 1 : 0));
                          return (remaining / totalQ) * 100;
                        })()
-                     : (isHitNow ? 0 : 100);
+                     : (isHitNow || killedMonster ? 0 : 100);
                    return (
                      <CyberMonster
                        type={combatUI.type}
                        isBoss={waveState.currentWave === 3}
                        isNemesis={isNemesis}
+                       isGolden={Boolean(combatUI.isGolden)}
+                       isFever={isFeverActive}
                        equippedSkin={equippedSkin}
                        hpPercent={monsterHpPercent}
                        isHit={isHitNow}
+                       isKilled={killedMonster && combatUI.type !== 'potion'}
                        isHealed={combatFx === 'heal'}
                        damageNumbers={damageNumbers}
                        vfxOverlay={renderVFX()}
@@ -2144,14 +2694,14 @@ export default function App() {
                    );
                  })()}
 
-                 {equippedSkin?.battleQuip && (
+                 {equippedSkin?.battleQuip && !combatUI.isGolden && (
                    <div className="mt-1 px-3 py-1 rounded-full bg-gray-900/90 border border-cyan-800/50 text-[11px] text-cyan-200/90 font-bold text-center max-w-[90%] z-10">
                      {equippedSkin.battleQuip}
                    </div>
                  )}
                </div>
 
-               <div className={`flex-1 flex flex-col gap-4 pb-4 ${combatUI.type === 'reading' ? 'justify-start' : 'justify-end'}`}>
+               <div className={`flex-1 flex flex-col gap-4 pb-3 transition-opacity duration-150 ${isAnswering ? 'pointer-events-none opacity-70' : ''} ${combatUI.type === 'reading' ? 'justify-start' : 'justify-end'}`}>
                  {combatUI.type === 'vocab' && (
                    <div className="animate-in slide-in-from-bottom-4">
                      <div className="text-center text-xs font-bold text-cyan-400 tracking-wider mb-1">
@@ -2209,11 +2759,23 @@ export default function App() {
                        )}
                      </div>
                      <div className={`grid gap-3 ${combatUI.data.vocabMode === 'meaning' ? 'grid-cols-1' : 'grid-cols-2'}`}>
-                       {(combatUI.data.options || []).map((opt, i) => (
-                         <button key={i} onClick={() => handleVocabClick(opt)} className={`bg-gray-800 border-2 border-cyan-900 p-4 sm:p-5 rounded-xl active:bg-cyan-900 active:scale-95 transition-transform font-bold ${combatUI.data.vocabMode === 'meaning' ? 'text-base sm:text-lg text-left' : 'text-xl text-center'}`}>
-                           <RubyText text={opt} showRuby={currentLv === 0 && vocabHintEnabled} />
-                         </button>
-                       ))}
+                       {(combatUI.data.options || []).map((opt, i) => {
+                         const isElim = eliminatedOptions.includes(i);
+                         return (
+                           <button
+                             key={i}
+                             disabled={isElim}
+                             onClick={() => handleVocabClick(opt)}
+                             className={`border-2 p-4 sm:p-5 rounded-xl transition-all font-bold ${
+                               isElim
+                                 ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
+                                 : 'bg-gray-800 border-cyan-900 hover:border-cyan-500 active:bg-cyan-900 active:scale-95'
+                             } ${combatUI.data.vocabMode === 'meaning' ? 'text-base sm:text-lg text-left' : 'text-xl text-center'}`}
+                           >
+                             <RubyText text={opt} showRuby={currentLv === 0 && vocabHintEnabled} />
+                           </button>
+                         );
+                       })}
                      </div>
                    </div>
                  )}
@@ -2264,6 +2826,15 @@ export default function App() {
                            📌 考點提示：{combatUI.data.hint}
                          </div>
                        )}
+                       {scanHintRevealed && combatUI.data.correct && (() => {
+                         const plainAns = stripRuby(combatUI.data.correct);
+                         const revealLen = Math.max(1, Math.ceil(plainAns.length / 2));
+                         return (
+                           <div className="text-center text-xs text-cyan-200 font-black bg-cyan-950/70 border border-cyan-400/70 rounded-lg px-3 py-1.5 w-full">
+                             👁️ 量子掃描解碼：{plainAns.slice(0, revealLen)}{'●'.repeat(Math.max(1, plainAns.length - revealLen))}（共 {plainAns.length} 字）
+                           </div>
+                         );
+                       })()}
                        {combatUI.data.exampleZh && (
                          currentLv < 2 || showTranslationHint ? (
                            <div className="text-center text-xs sm:text-sm text-cyan-300/90 font-bold border-t border-gray-800 pt-2 w-full">
@@ -2293,11 +2864,23 @@ export default function App() {
                    <div className="flex flex-col h-full animate-in zoom-in-95">
                      <div className="text-center text-lg font-bold mb-auto mt-4 px-4 bg-gray-900/50 p-4 rounded-lg leading-loose whitespace-pre-wrap"><RubyText text={combatUI.data.question} showRuby={currentLv === 0} /></div>
                      <div className="grid grid-cols-1 gap-2 mt-4">
-                       {combatUI.data.options.map((opt, idx) => (
-                         <button key={idx} onClick={() => handleMcqClick(idx)} className="bg-gray-800 border-2 border-cyan-900/50 hover:border-cyan-500 p-4 rounded-xl text-left active:bg-cyan-900 active:scale-95 transition-all font-bold leading-loose">
-                           <RubyText text={opt} showRuby={currentLv === 0} />
-                         </button>
-                       ))}
+                       {combatUI.data.options.map((opt, idx) => {
+                         const isElim = eliminatedOptions.includes(idx);
+                         return (
+                           <button
+                             key={idx}
+                             disabled={isElim}
+                             onClick={() => handleMcqClick(idx)}
+                             className={`border-2 p-4 rounded-xl text-left transition-all font-bold leading-loose ${
+                               isElim
+                                 ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
+                                 : 'bg-gray-800 border-cyan-900/50 hover:border-cyan-500 active:bg-cyan-900 active:scale-95'
+                             }`}
+                           >
+                             <RubyText text={opt} showRuby={currentLv === 0} />
+                           </button>
+                         );
+                       })}
                      </div>
                    </div>
                  )}
@@ -2312,8 +2895,8 @@ export default function App() {
                        )}
                      </div>
                      <div className="flex gap-4 mt-8">
-                       <button onClick={() => handlePotionClick(0)} className="flex-1 bg-red-900/40 border-2 border-red-500/50 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 active:bg-red-800/60 active:scale-90 transition-transform"><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[0]} showRuby={false} /></span></button>
-                       <button onClick={() => handlePotionClick(1)} className="flex-1 bg-blue-900/40 border-2 border-blue-500/50 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 active:bg-blue-800/60 active:scale-90 transition-transform"><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[1]} showRuby={false} /></span></button>
+                       <button disabled={eliminatedOptions.includes(0)} onClick={() => handlePotionClick(0)} className={`flex-1 border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(0) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-red-900/40 border-red-500/50 active:bg-red-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[0]} showRuby={false} /></span></button>
+                       <button disabled={eliminatedOptions.includes(1)} onClick={() => handlePotionClick(1)} className={`flex-1 border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(1) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-blue-900/40 border-blue-500/50 active:bg-blue-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[1]} showRuby={false} /></span></button>
                      </div>
                    </div>
                  )}
@@ -2390,13 +2973,76 @@ export default function App() {
                      <div className="bg-gray-800 p-4 rounded-xl shadow-lg border border-gray-700">
                        <p className="font-bold text-cyan-200 text-lg mb-4 leading-loose"><RubyText text={combatUI.data.questions[combatUI.readingStep].q} showRuby={false} /></p>
                        <div className="flex flex-col gap-3">
-                         {combatUI.data.questions[combatUI.readingStep].options.map((opt, i) => (<button key={i} onClick={() => handleReadingClick(i)} className="p-4 rounded-xl border-2 border-gray-600 bg-gray-900 text-left hover:bg-gray-800 active:scale-95 transition-transform font-bold leading-loose"><RubyText text={opt} showRuby={false} /></button>))}
+                         {combatUI.data.questions[combatUI.readingStep].options.map((opt, i) => {
+                           const isElim = eliminatedOptions.includes(i);
+                           return (
+                             <button
+                               key={i}
+                               disabled={isElim}
+                               onClick={() => handleReadingClick(i)}
+                               className={`p-4 rounded-xl border-2 text-left transition-transform font-bold leading-loose ${
+                                 isElim
+                                   ? 'border-gray-800 bg-gray-950/60 text-gray-600 line-through opacity-35 cursor-not-allowed'
+                                   : 'border-gray-600 bg-gray-900 hover:bg-gray-800 active:scale-95'
+                               }`}
+                             >
+                               <RubyText text={opt} showRuby={false} />
+                             </button>
+                           );
+                         })}
                        </div>
                      </div>
                    </div>
                  )}
                </div>
              </div>
+
+             {/* 連斬不斷流：底部非阻塞式「上一題速記／查詳解」條 */}
+             {flowMode && lastAnswerInfo && !feedback.show && !isPaused && (
+               <div className="mt-1.5 shrink-0 z-10 bg-emerald-950/75 border border-emerald-700/60 rounded-xl px-3 py-2 flex items-center justify-between gap-2 backdrop-blur-sm">
+                 <div className="flex items-center gap-2 min-w-0 text-xs">
+                   <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
+                   <span className="text-emerald-200 font-bold truncate">
+                     上一題：<RubyText text={lastAnswerInfo.a} showRuby={false} />
+                   </span>
+                 </div>
+                 <div className="flex items-center gap-1.5 shrink-0">
+                   {tts.isSupported() && lastAnswerInfo.a && (
+                     <button
+                       type="button"
+                       onClick={() => tts.speakAnswer(lastAnswerInfo.a)}
+                       className="p-1.5 rounded-lg bg-gray-900/80 hover:bg-cyan-900 text-cyan-300 border border-cyan-800/60 active:scale-90 transition-transform"
+                       title="朗讀上一題正解"
+                     >
+                       <Volume2 size={13} />
+                     </button>
+                   )}
+                   <button
+                     type="button"
+                     onClick={() => {
+                       setCombatUI(prev => ({
+                         ...prev,
+                         elapsedMs: (prev.elapsedMs || 0) + (prev.startTime ? Math.max(0, Date.now() - prev.startTime) : 0),
+                         startTime: 0
+                       }));
+                       setFeedback({
+                         show: true,
+                         isWrong: false,
+                         isReviewOnly: true,
+                         damageTaken: 0,
+                         text: lastAnswerInfo.exp || '',
+                         correct: lastAnswerInfo.a || '',
+                         example: lastAnswerInfo.example || '',
+                         exampleZh: lastAnswerInfo.exampleZh || ''
+                       });
+                     }}
+                     className="px-2.5 py-1 rounded-lg bg-emerald-800/70 hover:bg-emerald-700 text-emerald-100 text-[11px] font-black active:scale-95 transition-transform"
+                   >
+                     看詳解
+                   </button>
+                 </div>
+               </div>
+             )}
 
              {/* 回饋彈窗 */}
              {feedback.show && (
@@ -2409,7 +3055,7 @@ export default function App() {
                       <CheckCircle2 className="text-green-500 mb-2 animate-pulse" size={40} />
                     )}
                     <h3 className={`font-black ${feedback.isWrong ? 'text-red-400' : 'text-green-400'} text-xl`}>
-                      {feedback.isWrong ? `防線突破！護盾 -${feedback.damageTaken}` : '解析成功！'}
+                      {feedback.isWrong ? `防線突破！護盾 -${feedback.damageTaken}` : (feedback.isReviewOnly ? '上一題快速複習' : '解析成功！')}
                     </h3>
                   </div>
                   <div className="p-6 flex flex-col gap-5 overflow-y-auto whitespace-pre-wrap">
@@ -2444,7 +3090,9 @@ export default function App() {
                       </div>
                     )}
                   </div>
-                  <button onClick={handleAcknowledgeFeedback} className="bg-cyan-800 hover:bg-cyan-700 text-white p-6 font-black active:bg-cyan-600 text-xl shrink-0 rounded-b-2xl border-t border-cyan-700 transition-colors">確認並前進</button>
+                  <button onClick={handleAcknowledgeFeedback} className="bg-cyan-800 hover:bg-cyan-700 text-white p-6 font-black active:bg-cyan-600 text-xl shrink-0 rounded-b-2xl border-t border-cyan-700 transition-colors">
+                    {feedback.isReviewOnly ? '返回戰鬥' : '確認並前進'}
+                  </button>
                 </div>
               </div>
             )}
