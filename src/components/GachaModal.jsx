@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Hexagon, Flame, Sparkles, Zap, Crown } from 'lucide-react';
 import { SET_BONUSES } from '../data/gachaPool';
+import { TiltCard } from './TiltCard';
 
 export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, closeGacha, skipGacha, onChargeTap }) => {
   const [tapBoost, setTapBoost] = useState(0);
@@ -221,8 +222,9 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
               const isFoil = res.rarity === 'UR' || res.rarity === 'SSR';
 
               return (
-                <div
+                <TiltCard
                   key={i}
+                  enabled={res.rarity !== 'N'}
                   className={`bg-gray-900 border-2 ${cfg.border} ${isFoil ? 'holo-foil' : ''} ${isMulti ? 'p-3 pt-7 shadow-lg' : `p-5 w-full max-w-sm ${cfg.shadow}`} rounded-xl flex flex-col justify-between items-center text-center relative`}
                   style={{ animation: `card-pop ${0.28 + i * 0.075}s ease-out forwards` }}
                 >
@@ -268,7 +270,7 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
                       +{dupCores} 資料核心 / +100G
                     </div>
                   )}
-                </div>
+                </TiltCard>
               );
             })}
           </div>
