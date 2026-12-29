@@ -21,6 +21,8 @@ import { LootBoxModal } from './components/LootBoxModal';
 import { ShopBannerHero } from './components/ShopBannerHero';
 import { TiltCard } from './components/TiltCard';
 import { AudioVisualizer } from './components/AudioVisualizer';
+import { LuckyWheelModal } from './components/LuckyWheelModal';
+import { ForgeModal } from './components/ForgeModal';
 import { pickWaveProtocols, SET_THEMES } from './data/protocols';
 import { HIDDEN_ACHIEVEMENTS, evaluateRunAchievements } from './data/achievements';
 import { DAILY_BOUNTY_DEFS, normalizeDailyBounties, rollVictoryLootBox } from './data/dailyBounties';
@@ -92,7 +94,13 @@ const createDefaultPlayerData = () => ({
   bestAvgSpeed: 0,
   lastAvgSpeed: 0,
   nemesisSlainCount: 0,
-  mistakeCounts: {}
+  mistakeCounts: {},
+  doubleGoldCharges: 0,
+  itemLevels: {},
+  bestBlitzScore: 0,
+  bestMaxCombo: 0,
+  nickname: '',
+  uiTheme: 'auto'
 });
 
 const ACTIVE_ACCOUNT_STORAGE_KEY = 'neon_game_active_account';
@@ -283,6 +291,12 @@ export default function App() {
   const [blitzTimeLeft, setBlitzTimeLeft] = useState(60);
   const [showBounties, setShowBounties] = useState(false);
 
+  // V3 Phase 2: Daily Lucky Wheel, Awakening Forge & Live Companion Stage
+  const [showLuckyWheel, setShowLuckyWheel] = useState(false);
+  const [forgeTargetItem, setForgeTargetItem] = useState(null);
+  const [companionSpeech, setCompanionSpeech] = useState(null);
+  const companionTimerRef = useRef(null);
+
   const clearAnswerTimer = () => {
     if (answerTimerRef.current) {
       clearTimeout(answerTimerRef.current);
@@ -303,6 +317,7 @@ export default function App() {
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     if (limitTimerRef.current) clearTimeout(limitTimerRef.current);
     if (hitStopTimerRef.current) clearTimeout(hitStopTimerRef.current);
+    if (companionTimerRef.current) clearTimeout(companionTimerRef.current);
   }, []);
 
   const [shopTab, setShopTab] = useState('gacha');
@@ -825,7 +840,13 @@ export default function App() {
           bestAvgSpeed: localData.bestAvgSpeed || 0,
           lastAvgSpeed: localData.lastAvgSpeed || 0,
           nemesisSlainCount: localData.nemesisSlainCount || 0,
-          mistakeCounts: localData.mistakeCounts || {}
+          mistakeCounts: localData.mistakeCounts || {},
+          doubleGoldCharges: localData.doubleGoldCharges || 0,
+          itemLevels: localData.itemLevels || {},
+          bestBlitzScore: localData.bestBlitzScore || 0,
+          bestMaxCombo: localData.bestMaxCombo || 0,
+          nickname: localData.nickname || '',
+          uiTheme: localData.uiTheme || 'auto'
         };
         playerDataRef.current = mergedLocal;
         setPlayerData(mergedLocal);
@@ -856,6 +877,10 @@ export default function App() {
           Object.keys(mergedMastery).forEach((k) => {
             mergedMastery[k] = Math.max(data.mastery?.[k] || 0, currentLocal.mastery?.[k] || 0);
           });
+          const mergedItemLevels = { ...(data.itemLevels || {}), ...(currentLocal.itemLevels || {}) };
+          Object.keys(mergedItemLevels).forEach((k) => {
+            mergedItemLevels[k] = Math.max(data.itemLevels?.[k] || 0, currentLocal.itemLevels?.[k] || 0);
+          });
           const mergedClaimed = Array.from(new Set([
             ...(data.claimedMilestones || []),
             ...(currentLocal.claimedMilestones || [])
@@ -872,7 +897,13 @@ export default function App() {
             bestAvgSpeed: base.bestAvgSpeed || 0,
             lastAvgSpeed: base.lastAvgSpeed || 0,
             nemesisSlainCount: Math.max(data.nemesisSlainCount || 0, currentLocal.nemesisSlainCount || 0),
-            mistakeCounts: base.mistakeCounts || {}
+            mistakeCounts: base.mistakeCounts || {},
+            doubleGoldCharges: base.doubleGoldCharges || 0,
+            itemLevels: mergedItemLevels,
+            bestBlitzScore: Math.max(data.bestBlitzScore || 0, currentLocal.bestBlitzScore || 0),
+            bestMaxCombo: Math.max(data.bestMaxCombo || 0, currentLocal.bestMaxCombo || 0),
+            nickname: base.nickname || '',
+            uiTheme: base.uiTheme || 'auto'
           };
           playerDataRef.current = merged;
           setPlayerData(merged);
@@ -1065,6 +1096,11 @@ export default function App() {
     if (enteredOverload) earnedGold = Math.floor(earnedGold * 0.5);
 
     const latest = playerDataRef.current;
+    let usedDoubleGoldBuff = false;
+    if ((latest.doubleGoldCharges || 0) > 0 && stats.correctCount > 0) {
+      earnedGold *= 2;
+      usedDoubleGoldBuff = true;
+    }
     const avgSpeed = stats.responseTimes.length > 0
       ? stats.responseTimes.reduce((s, v) => s + v, 0) / stats.responseTimes.length
       : 0;
@@ -1100,11 +1136,17 @@ export default function App() {
       flashTotal: curBounties.flashTotal + stats.flashCount
     };
 
+    const nextBestBlitz = isBlitz ? Math.max(latest.bestBlitzScore || 0, stats.correctCount) : (latest.bestBlitzScore || 0);
+    const nextBestCombo = Math.max(latest.bestMaxCombo || 0, stats.maxCombo);
+
     const updatedData = {
       ...latest,
       hp: latest.maxHp || 100,
       gold: (latest.gold || 0) + earnedGold + achGold,
       dataCores: (latest.dataCores || 0) + achCores,
+      doubleGoldCharges: usedDoubleGoldBuff ? Math.max(0, (latest.doubleGoldCharges || 0) - 1) : (latest.doubleGoldCharges || 0),
+      bestBlitzScore: nextBestBlitz,
+      bestMaxCombo: nextBestCombo,
       achievements: mergedAchievements,
       dailyBounties: nextBounties,
       bossKills: (latest.bossKills || 0) + 1,
@@ -1112,6 +1154,10 @@ export default function App() {
       bestAvgSpeed: nextBestSpeed > 0 ? Number(nextBestSpeed.toFixed(2)) : 0
     };
     saveGame(updatedData);
+
+    if (usedDoubleGoldBuff) {
+      showToast('⚡ 幸運雙倍護符發動！本場結算金幣 ×2！', 'success');
+    }
 
     const nextRankInfo = computeSkillProfile(updatedData);
     const isRankUp = Boolean(stats.prevRankTitle && nextRankInfo.currentRank.title !== stats.prevRankTitle);
@@ -2181,33 +2227,105 @@ export default function App() {
     sfx.init();
     const today = getLocalDateString();
     if (playerData.lastLoginDate === today) return;
+    setShowLuckyWheel(true);
+  };
+
+  const handleLuckyWheelClaim = (segment) => {
+    setShowLuckyWheel(false);
+    if (!segment) return;
+    const latest = playerDataRef.current;
+    const today = getLocalDateString();
+    if (latest.lastLoginDate === today) return;
     let nextStreak = 1;
-    let message = "系統首次連線！";
-    if (playerData.lastLoginDate) {
+    let message = '系統首次連線！';
+    if (latest.lastLoginDate) {
       const [tY, tM, tD] = today.split('-').map(Number);
-      const [lY, lM, lD] = playerData.lastLoginDate.split('-').map(Number);
+      const [lY, lM, lD] = latest.lastLoginDate.split('-').map(Number);
       const diffDays = Math.round((new Date(tY, tM - 1, tD) - new Date(lY, lM - 1, lD)) / (1000 * 60 * 60 * 24));
       if (diffDays === 1) {
-        nextStreak = (playerData.loginStreak || 0) + 1;
+        nextStreak = (latest.loginStreak || 0) + 1;
         message = `連續簽到第 ${nextStreak} 天！`;
       } else if (diffDays >= 2) {
         nextStreak = 1;
-        message = "歡迎回歸連線！連勝重新起算";
-      } else return;
+        message = '歡迎回歸連線！連勝重新起算';
+      }
     }
-    const streakGold = 200 + Math.min(nextStreak - 1, 5) * 20;
-    const bonusCore = nextStreak > 0 && nextStreak % 3 === 0 ? 1 : 0;
-    sfx.playRareChime(bonusCore > 0);
-    vfxCanvasRef.current?.triggerCoinRain(20);
+    const streakBonusGold = Math.min(nextStreak - 1, 5) * 20;
+    const streakBonusCore = nextStreak > 0 && nextStreak % 3 === 0 ? 1 : 0;
+    const totalGold = (segment.gold || 0) + streakBonusGold;
+    const totalCores = (segment.cores || 0) + streakBonusCore;
+    const totalTickets = segment.tickets || 0;
+    const totalDoubleGold = segment.doubleGold || 0;
+
+    vfxCanvasRef.current?.triggerCelebration(segment.tier === 'ur' ? 'UR' : 'SSR');
+    vfxCanvasRef.current?.triggerCoinRain(segment.tier === 'ur' || segment.tier === 'ssr' ? 32 : 22);
+    triggerImpactFlash('gold');
+
     saveGame({
-      ...playerData,
+      ...latest,
       lastLoginDate: today,
       loginStreak: nextStreak,
-      gold: (playerData.gold || 0) + streakGold,
-      dataCores: (playerData.dataCores || 0) + bonusCore
+      gold: (latest.gold || 0) + totalGold,
+      dataCores: (latest.dataCores || 0) + totalCores,
+      gachaTickets: (latest.gachaTickets || 0) + totalTickets,
+      doubleGoldCharges: (latest.doubleGoldCharges || 0) + totalDoubleGold
     });
-    const coreText = bonusCore > 0 ? ` + ${bonusCore} 資料核心` : '';
-    showToast(`${message} 💰獲得 ${streakGold} G${coreText}！`, "success");
+    const extras = [];
+    if (totalGold > 0) extras.push(`+${totalGold}G`);
+    if (totalCores > 0) extras.push(`+${totalCores}核心`);
+    if (totalTickets > 0) extras.push(`+${totalTickets}單抽券`);
+    if (totalDoubleGold > 0) extras.push(`+${totalDoubleGold}雙倍護符`);
+    showToast(`🎡 ${message} 轉盤獲得 ${extras.join(' / ')}！`, 'success');
+  };
+
+  const handleCompanionTap = () => {
+    sfx.init();
+    const forgeLv = Math.max(
+      playerDataRef.current.itemLevels?.[equippedVFX?.id] || 0,
+      playerDataRef.current.itemLevels?.[equippedSkin?.id] || 0
+    );
+    sfx.playHit(Math.min(8, 3 + forgeLv), forgeLv >= 3, forgeLv >= 5);
+    sfx.haptic(15);
+    vfxCanvasRef.current?.triggerAttack({
+      style: equippedVFX?.id || 'default',
+      isCrit: forgeLv >= 2,
+      isFever: forgeLv >= 5,
+      x: 0.5,
+      y: 0.42,
+      forgeLevel: forgeLv
+    });
+    const fallbackLines = [
+      '「システム正常！今日も N4 を完全解読しよう！」',
+      '「準備好了嗎？點擊出擊開始連斬！」',
+      '「聽說 60 秒極限連斬可以狂賺金幣喔！」',
+      '「試著蒐集同系列 3 件套裝啟動領域展開吧！」'
+    ];
+    const line = equippedSkin?.battleQuip || fallbackLines[Math.floor(Math.random() * fallbackLines.length)];
+    setCompanionSpeech(line);
+    if (companionTimerRef.current) clearTimeout(companionTimerRef.current);
+    companionTimerRef.current = setTimeout(() => {
+      companionTimerRef.current = null;
+      setCompanionSpeech(null);
+    }, 2800);
+  };
+
+  const handleForgeItem = (item, nextLevel, cost) => {
+    if (!item) return;
+    const latest = playerDataRef.current;
+    if ((latest.dataCores || 0) < cost) {
+      return showToast(`資料核心不足！需要 ${cost} 核心`, 'error');
+    }
+    const nextLevels = { ...(latest.itemLevels || {}), [item.id]: nextLevel };
+    saveGame({
+      ...latest,
+      dataCores: (latest.dataCores || 0) - cost,
+      itemLevels: nextLevels
+    });
+    setForgeTargetItem(null);
+    vfxCanvasRef.current?.triggerCelebration(nextLevel >= 5 ? 'UR' : 'SSR');
+    vfxCanvasRef.current?.triggerCoinRain(nextLevel >= 5 ? 30 : 14);
+    triggerImpactFlash('gold');
+    showToast(`⚒️ 覺醒鍛造成功！【${item.item}】提升至 ★${nextLevel}！`, 'success');
   };
 
   // ==========================================
@@ -2638,6 +2756,30 @@ export default function App() {
         closeGacha={closeGacha}
         skipGacha={skipGacha}
         onChargeTap={handleGachaChargeTap}
+        onCardFlipReveal={(rarity, wasFakeout) => {
+          vfxCanvasRef.current?.triggerCelebration(rarity);
+          if (wasFakeout) {
+            triggerScreenShake();
+            triggerImpactFlash('gold');
+          }
+        }}
+      />
+
+      {/* --- 每日霓虹幸運輪盤 --- */}
+      <LuckyWheelModal
+        isOpen={showLuckyWheel}
+        streak={playerData.loginStreak || 0}
+        onClose={() => setShowLuckyWheel(false)}
+        onSpinComplete={handleLuckyWheelClaim}
+      />
+
+      {/* --- 超頻覺醒鍛造台 --- */}
+      <ForgeModal
+        item={forgeTargetItem}
+        currentLevel={forgeTargetItem ? (playerData.itemLevels?.[forgeTargetItem.id] || 0) : 0}
+        dataCores={playerData.dataCores || 0}
+        onForge={handleForgeItem}
+        onClose={() => setForgeTargetItem(null)}
       />
 
       {/* --- 戰後大腦語譯戰報 --- */}
@@ -2751,7 +2893,7 @@ export default function App() {
                     }`}
                   >
                     <CalendarCheck size={11} />
-                    {checkedInToday ? '已簽到' : '簽到 +200G'}
+                    {checkedInToday ? '已簽到' : '🎡 轉盤簽到'}
                   </button>
                 </div>
               </div>
@@ -2813,21 +2955,70 @@ export default function App() {
               )}
             </div>
 
-            {/* 中央 Hero 主視覺舞台：神經核心與階級徽章 */}
-            <div className="flex-1 flex flex-col items-center justify-center py-2 relative min-h-[190px]">
-              {/* Rotating Holographic Neural Core */}
-              <div className="relative flex items-center justify-center w-40 h-40">
-                <div className={`absolute inset-0 rounded-full border border-dashed ${activeSetTheme ? activeSetTheme.ring1 : 'border-cyan-500/40'}`} style={{ animation: 'ring-spin-right 22s linear infinite' }} />
-                <div className={`absolute inset-3 rounded-full border-2 border-dotted ${activeSetTheme ? activeSetTheme.ring2 : 'border-emerald-400/35'}`} style={{ animation: 'ring-spin-left 15s linear infinite' }} />
-                <div className={`absolute inset-6 rounded-full bg-gradient-to-br from-cyan-950/90 via-gray-900 to-blue-950/90 border ${activeSetTheme ? activeSetTheme.border : 'border-cyan-500/60'} shadow-[0_0_35px_rgba(6,182,212,0.3)] flex flex-col items-center justify-center text-center p-2`}>
-                  <span className="text-3xl leading-none mb-1 drop-shadow-[0_0_12px_rgba(255,255,255,0.4)]">{skillProfile.currentRank.badge}</span>
-                  <span className="text-[11px] font-black text-cyan-200 leading-tight">{skillProfile.currentRank.title}</span>
-                  <span className="text-[10px] font-bold text-cyan-400/90 mt-0.5">{skillProfile.xp} XP</span>
+            {/* 中央 Hero 主視覺舞台：活體全息夥伴與頻譜光環 */}
+            <div className="flex-1 flex flex-col items-center justify-center py-2 relative min-h-[210px]">
+              {companionSpeech && (
+                <div className="mb-1.5 px-3 py-1.5 rounded-2xl bg-gray-900/95 border border-cyan-400/70 text-[11px] font-bold text-cyan-100 max-w-[92%] text-center shadow-[0_0_20px_rgba(34,211,238,0.35)] animate-in fade-in zoom-in-95 duration-150">
+                  {companionSpeech}
                 </div>
+              )}
+
+              {(() => {
+                const heroForgeLv = Math.max(
+                  playerData.itemLevels?.[equippedVFX?.id] || 0,
+                  playerData.itemLevels?.[equippedSkin?.id] || 0
+                );
+                return (
+                  <div className="relative flex items-center justify-center w-48 h-48">
+                    <div className="absolute inset-0 pointer-events-none">
+                      <AudioVisualizer
+                        variant="ring"
+                        barCount={24}
+                        active={bgmEnabled}
+                        color={activeSetTheme ? '#f472b6' : '#22d3ee'}
+                        accentColor={heroForgeLv >= 3 ? '#fde047' : '#a855f7'}
+                        className="w-full h-full pointer-events-none"
+                      />
+                    </div>
+                    <div className={`absolute inset-4 rounded-full border border-dashed pointer-events-none ${activeSetTheme ? activeSetTheme.ring1 : 'border-cyan-500/40'}`} style={{ animation: 'ring-spin-right 22s linear infinite' }} />
+                    <div className={`absolute inset-7 rounded-full border-2 border-dotted pointer-events-none ${activeSetTheme ? activeSetTheme.ring2 : 'border-emerald-400/35'}`} style={{ animation: 'ring-spin-left 15s linear infinite' }} />
+                    <button
+                      type="button"
+                      onClick={handleCompanionTap}
+                      title="點擊互動觸發特效與夥伴語音"
+                      className={`relative z-10 w-32 h-32 rounded-full bg-gradient-to-br from-cyan-950/90 via-gray-900 to-blue-950/90 border-2 ${
+                        heroForgeLv >= 5 ? 'border-amber-300 shadow-[0_0_38px_rgba(251,191,36,0.55)] holo-foil' : (activeSetTheme ? activeSetTheme.border : 'border-cyan-500/60 shadow-[0_0_35px_rgba(6,182,212,0.3)]')
+                      } flex flex-col items-center justify-center text-center p-2 active:scale-90 transition-transform cursor-pointer`}
+                    >
+                      <div className="relative flex items-center justify-center">
+                        <span className="text-4xl leading-none drop-shadow-[0_0_12px_rgba(255,255,255,0.45)] animate-[float-idle_2.6s_ease-in-out_infinite]">
+                          {equippedSkin?.emoji || skillProfile.currentRank.badge}
+                        </span>
+                        {equippedVFX?.extra && (
+                          <span className="absolute -right-5 -top-1 text-base drop-shadow-[0_0_8px_rgba(255,255,255,0.65)]">
+                            {equippedVFX.extra}
+                          </span>
+                        )}
+                      </div>
+                      {heroForgeLv > 0 && (
+                        <span className="text-[10px] font-black text-amber-300 tracking-wider leading-none mt-1">
+                          {'★'.repeat(heroForgeLv)}
+                        </span>
+                      )}
+                      <span className="text-[10px] font-black text-cyan-200 leading-tight mt-1 truncate max-w-[100px]">
+                        {skillProfile.currentRank.title}
+                      </span>
+                      <span className="text-[9px] font-bold text-cyan-400/90">{skillProfile.xp} XP</span>
+                    </button>
+                  </div>
+                );
+              })()}
+              <div className="text-[9px] text-cyan-500/80 font-bold tracking-wider -mt-1">
+                ✦ 點擊核心互動試斬・啟動夥伴語音 ✦
               </div>
 
               {/* XP Progress + Stat Micro Chips */}
-              <div className="w-full max-w-[260px] flex flex-col items-center gap-2 mt-2">
+              <div className="w-full max-w-[280px] flex flex-col items-center gap-2 mt-2">
                 <div className="w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
                   <div className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-500" style={{ width: `${skillProfile.rankProgressPct}%` }} />
                 </div>
@@ -2838,6 +3029,11 @@ export default function App() {
                   <span className="px-2 py-0.5 rounded bg-gray-900/90 border border-cyan-800/60 text-cyan-300">
                     📘 累計 {playerData.vocabKills || 0} 題
                   </span>
+                  {(playerData.doubleGoldCharges || 0) > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-amber-950/90 border border-amber-400 text-amber-200 animate-pulse shadow-[0_0_10px_rgba(251,191,36,0.4)]">
+                      ⚡ 雙倍護符 ×{playerData.doubleGoldCharges}
+                    </span>
+                  )}
                   {(playerData.bestAvgSpeed || 0) > 0 && (
                     <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-700/60 text-amber-300">⚡ {playerData.bestAvgSpeed.toFixed(1)}s</span>
                   )}
@@ -3036,8 +3232,9 @@ export default function App() {
                 {categoryItems.map((item, i) => {
                   const isOwned = ownedIdSet.has(item.id);
                   const isEquipped = playerData.equipped?.[itemType] === item.id;
+                  const itemLevel = playerData.itemLevels?.[item.id] || 0;
                   const setLabel = SET_BONUSES[item.set]?.name?.replace(' (3/3)', '');
-                  const isRareFoil = item.rarity === 'UR' || item.rarity === 'SSR';
+                  const isRareFoil = item.rarity === 'UR' || item.rarity === 'SSR' || itemLevel >= 5;
 
                   if (!isOwned) return (
                     <div key={item.id || i} className="p-4 rounded-xl border-2 border-gray-800 bg-gray-900/50 flex justify-between items-center opacity-60 select-none">
@@ -3052,28 +3249,47 @@ export default function App() {
                   return (
                     <TiltCard
                       key={item.id || i}
-                      enabled={item.rarity !== 'N'}
+                      enabled={item.rarity !== 'N' || itemLevel > 0}
                       onClick={() => saveGame({ ...playerData, equipped: { ...playerData.equipped, [itemType]: item.id } })}
-                      className={`p-4 rounded-xl border-2 flex flex-col gap-2 cursor-pointer transition-colors ${isRareFoil ? 'holo-foil' : ''} ${isEquipped ? 'border-cyan-400 bg-cyan-950/30 shadow-[0_0_15px_rgba(6,182,212,0.25)]' : 'border-gray-700 bg-gray-800 hover:border-gray-500'}`}
+                      className={`p-4 rounded-xl border-2 flex flex-col gap-2 cursor-pointer transition-colors ${isRareFoil ? 'holo-foil' : ''} ${
+                        itemLevel >= 5
+                          ? 'border-amber-300 bg-gradient-to-br from-rose-950/60 via-gray-900 to-cyan-950/60 shadow-[0_0_22px_rgba(251,191,36,0.4)]'
+                          : isEquipped
+                            ? 'border-cyan-400 bg-cyan-950/30 shadow-[0_0_15px_rgba(6,182,212,0.25)]'
+                            : 'border-gray-700 bg-gray-800 hover:border-gray-500'
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           <span className={`text-[10px] px-1.5 py-0.5 rounded font-black shrink-0 ${getRarityConfig(item.rarity).badge}`}>{item.rarity}</span>
                           <span className={`font-bold truncate ${getRarityConfig(item.rarity).color}`}>{item.item}</span>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setForgeTargetItem(item); }}
+                            className="px-2 py-1 rounded-lg bg-fuchsia-950/90 hover:bg-fuchsia-800 border border-fuchsia-400/70 text-fuchsia-200 text-[10px] font-black flex items-center gap-0.5 active:scale-95 transition-transform"
+                          >
+                            <Hammer size={11} /> 鍛造
+                          </button>
                           {itemType === 'vfx' && (
                             <button
                               type="button"
                               onClick={(e) => handleTestVfx(item, e)}
-                              className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-500/90 to-rose-500/90 hover:brightness-110 text-black text-[11px] font-black active:scale-95 transition-transform shadow-sm"
+                              className="px-2 py-1 rounded-lg bg-gradient-to-r from-amber-500/90 to-rose-500/90 hover:brightness-110 text-black text-[10px] font-black active:scale-95 transition-transform shadow-sm"
                             >
                               ⚔️ 試斬
                             </button>
                           )}
-                          {isEquipped && <CheckCircle2 className="text-cyan-400 shrink-0" />}
+                          {isEquipped && <CheckCircle2 className="text-cyan-400 shrink-0" size={18} />}
                         </div>
                       </div>
+                      {itemLevel > 0 && (
+                        <div className="text-[11px] font-black text-amber-300 flex items-center gap-1.5">
+                          <span>{'★'.repeat(itemLevel)}{'☆'.repeat(5 - itemLevel)}</span>
+                          <span className="text-[10px] text-amber-200/80">賞金 +{itemLevel * 5}%</span>
+                        </div>
+                      )}
                       {setLabel && (
                         <div className="text-[10px] text-cyan-300/90 font-bold">
                           🧩 套裝：{setLabel}
