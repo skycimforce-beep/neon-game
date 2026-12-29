@@ -207,12 +207,12 @@ export const generateCyberShareCard = ({
   // 5-Axis Japanese Skill Radar Chart
   const coreSkills = rankInfo?.coreSkills || [];
   const rCx = W / 2;
-  const rCy = 815;
-  const maxR = 135;
+  const rCy = 850;
+  const maxR = 122;
   ctx.textAlign = 'center';
   ctx.fillStyle = '#e5e7eb';
   ctx.font = 'bold 20px sans-serif';
-  ctx.fillText('五大 JLPT N4 實戰能力雷達', rCx, 658);
+  ctx.fillText('五大 JLPT N4 實戰能力雷達', rCx, 656);
 
   if (coreSkills.length === 5) {
     const angles = coreSkills.map((_, i) => -Math.PI / 2 + (Math.PI * 2 * i) / 5);

@@ -3042,30 +3042,32 @@ export default function App() {
           <div className="flex-1 flex flex-col p-4 gap-3 justify-between relative">
             {/* 頂部精簡狀態列：淨化進度 + 每日簽到 + 每日懸賞 */}
             <div className="bg-gray-900/75 backdrop-blur-sm p-3 rounded-2xl border border-cyan-900/60 flex flex-col gap-2 shadow-inner">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-xs font-black text-cyan-400 flex items-center gap-1">
-                    <Target size={14} /> 世界淨化 {purificationRate}%
-                  </span>
-                  <span className="text-[10px] text-gray-500 font-bold">({masteredCount}/{TOTAL_ENEMIES})</span>
-                </div>
-                <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-black text-cyan-400 flex items-center gap-1 whitespace-nowrap">
+                      <Target size={14} className="shrink-0" /> 世界淨化 {purificationRate}%
+                    </span>
+                    <span className="text-[10px] text-gray-500 font-bold whitespace-nowrap">({masteredCount}/{TOTAL_ENEMIES})</span>
+                  </div>
                   <button
                     onClick={() => setShowDetailedProgress(!showDetailedProgress)}
-                    className="text-[10px] text-cyan-400 hover:text-cyan-200 font-bold underline mr-0.5"
+                    className="text-[10px] text-cyan-400 hover:text-cyan-200 font-bold underline shrink-0"
                   >
                     {showDetailedProgress ? '收合' : '詳情'}
                   </button>
+                </div>
+                <div className="flex items-center gap-1.5 justify-end flex-wrap">
                   <button
                     type="button"
                     onClick={handleOpenLeaderboard}
-                    className="px-2 py-1 rounded-full text-[10px] font-black flex items-center gap-0.5 border bg-gray-800 text-amber-300 border-amber-600/60 hover:bg-gray-700 active:scale-95 transition-transform"
+                    className="px-2.5 py-1 rounded-full text-[10px] font-black flex items-center gap-1 border bg-gray-800 text-amber-300 border-amber-600/60 hover:bg-gray-700 active:scale-95 transition-transform whitespace-nowrap"
                   >
                     🏆 排行
                   </button>
                   <button
                     onClick={() => setShowBounties(!showBounties)}
-                    className={`px-2 py-1 rounded-full text-[10px] font-black flex items-center gap-1 border transition-all ${
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-black flex items-center gap-1 border transition-all whitespace-nowrap ${
                       claimableBounties > 0
                         ? 'bg-amber-500 text-black border-amber-300 animate-pulse shadow-[0_0_12px_rgba(251,191,36,0.65)]'
                         : 'bg-gray-800 text-amber-300 border-amber-700/60 hover:bg-gray-700'
@@ -3076,7 +3078,7 @@ export default function App() {
                   <button
                     onClick={handleDailyCheckIn}
                     disabled={checkedInToday}
-                    className={`px-2.5 py-1 rounded-full text-[10px] font-black flex items-center gap-1 transition-all ${
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-black flex items-center gap-1 transition-all whitespace-nowrap ${
                       checkedInToday
                         ? 'bg-gray-800 text-gray-400 border border-gray-700'
                         : 'bg-emerald-600/80 hover:bg-emerald-500 text-white border border-emerald-400 animate-pulse'
