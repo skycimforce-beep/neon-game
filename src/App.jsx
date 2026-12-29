@@ -23,6 +23,11 @@ import { TiltCard } from './components/TiltCard';
 import { AudioVisualizer } from './components/AudioVisualizer';
 import { LuckyWheelModal } from './components/LuckyWheelModal';
 import { ForgeModal } from './components/ForgeModal';
+import { ShareCardModal } from './components/ShareCardModal';
+import { LeaderboardModal } from './components/LeaderboardModal';
+import { WantedBoardModal } from './components/WantedBoardModal';
+import { CYBER_RIVAL_GHOSTS } from './data/leaderboardRivals';
+import { UI_THEMES, isThemeUnlocked } from './data/uiThemes';
 import { pickWaveProtocols, SET_THEMES } from './data/protocols';
 import { HIDDEN_ACHIEVEMENTS, evaluateRunAchievements } from './data/achievements';
 import { DAILY_BOUNTY_DEFS, normalizeDailyBounties, rollVictoryLootBox } from './data/dailyBounties';
@@ -38,7 +43,7 @@ import {
 import { Terminal, Shield, Zap, BookOpen, AlertTriangle, Play, ShoppingCart, Trophy, Coins, Gift, Clock, Heart, FastForward, Pause, RotateCcw, XOctagon, PlayCircle, FileText, Database, CalendarCheck, Settings, History, Plus, Trash2, Hexagon, Sparkles, Star, Info, Backpack, CheckCircle2, Lock, Search, Target, X, Flame, Award, Volume2, VolumeX, Layers, Brain, Eye, Swords, Mail, Smartphone, LogOut, SlidersHorizontal, Cpu, Music, Ticket, Radio, Hammer, Share2, Palette, Download } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
-import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
+import { getFirestore, doc, setDoc, onSnapshot, collection, getDocs, query, limit } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCpXrQh7AktIh4hXaflxQ-gqmQcJzxqCYs",
@@ -296,6 +301,13 @@ export default function App() {
   const [forgeTargetItem, setForgeTargetItem] = useState(null);
   const [companionSpeech, setCompanionSpeech] = useState(null);
   const companionTimerRef = useRef(null);
+
+  // V3 Phase 3: Share Card Poster, Hall of Fame Leaderboard, Nemesis Wanted Board
+  const [shareCardPayload, setShareCardPayload] = useState(null);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [leaderboardEntries, setLeaderboardEntries] = useState(CYBER_RIVAL_GHOSTS);
+  const [isLeaderboardSyncing, setIsLeaderboardSyncing] = useState(false);
+  const [showWantedBoard, setShowWantedBoard] = useState(false);
 
   const clearAnswerTimer = () => {
     if (answerTimerRef.current) {
@@ -1161,6 +1173,24 @@ export default function App() {
 
     const nextRankInfo = computeSkillProfile(updatedData);
     const isRankUp = Boolean(stats.prevRankTitle && nextRankInfo.currentRank.title !== stats.prevRankTitle);
+
+    // Silently sync public summary to Hall of Fame leaderboard (ignores rules/offline failures)
+    if (account?.key && db && user) {
+      const mObj = updatedData.mastery || {};
+      const mCount = Object.entries(mObj).filter(([id, c]) => c >= 3 && VALID_ENEMY_IDS.has(id)).length;
+      const pRate = Math.min(100, Math.floor((mCount / VALID_ENEMY_IDS.size) * 100));
+      setDoc(doc(db, 'leaderboard', `${SAVE_ID}_${account.key}`), {
+        key: account.key,
+        nickname: updatedData.nickname || `駭客-${account.key.slice(-4)}`,
+        rankTitle: nextRankInfo.currentRank.title,
+        rankBadge: nextRankInfo.currentRank.badge,
+        bestBlitzScore: updatedData.bestBlitzScore || 0,
+        bestMaxCombo: updatedData.bestMaxCombo || 0,
+        purificationRate: pRate,
+        xp: nextRankInfo.xp || 0,
+        updatedAt: Date.now()
+      }, { merge: true }).catch(() => {});
+    }
 
     if (newAchievements.length > 0) {
       sfx.playAchievement();
@@ -2328,6 +2358,109 @@ export default function App() {
     showToast(`⚒️ 覺醒鍛造成功！【${item.item}】提升至 ★${nextLevel}！`, 'success');
   };
 
+  const buildCurrentLeaderboardEntry = (pData = playerDataRef.current) => {
+    const prof = computeSkillProfile(pData);
+    const mObj = pData.mastery || {};
+    const mCnt = Object.entries(mObj).filter(([id, c]) => c >= 3 && VALID_ENEMY_IDS.has(id)).length;
+    const pRate = Math.min(100, Math.floor((mCnt / VALID_ENEMY_IDS.size) * 100));
+    const fallbackName = account?.key ? `駭客-${account.key.slice(-4)}` : '本機駭客';
+    return {
+      key: account?.key || 'local_player',
+      nickname: pData.nickname || fallbackName,
+      rankBadge: prof.currentRank.badge,
+      rankTitle: prof.currentRank.title,
+      bestBlitzScore: pData.bestBlitzScore || 0,
+      bestMaxCombo: pData.bestMaxCombo || 0,
+      purificationRate: pRate,
+      xp: prof.xp || 0,
+      isGhost: false
+    };
+  };
+
+  const handleOpenLeaderboard = async () => {
+    setShowLeaderboard(true);
+    const myEntry = buildCurrentLeaderboardEntry();
+    const mergedMap = new Map();
+    CYBER_RIVAL_GHOSTS.forEach((g) => mergedMap.set(g.key, g));
+    mergedMap.set(myEntry.key, myEntry);
+    setLeaderboardEntries(Array.from(mergedMap.values()));
+
+    if (!db || !user) return;
+    setIsLeaderboardSyncing(true);
+    try {
+      const q = query(collection(db, 'leaderboard'), limit(30));
+      const snap = await getDocs(q);
+      snap.forEach((d) => {
+        const row = d.data();
+        if (row && row.key) {
+          mergedMap.set(row.key, { ...row, isGhost: false });
+        }
+      });
+      mergedMap.set(myEntry.key, myEntry);
+      setLeaderboardEntries(Array.from(mergedMap.values()));
+    } catch { /* silent fallback to ghosts + local entry if rules block reads */ }
+    setIsLeaderboardSyncing(false);
+  };
+
+  const handleSaveNickname = (cleanName) => {
+    const updated = { ...playerDataRef.current, nickname: cleanName };
+    saveGame(updated);
+    const myEntry = buildCurrentLeaderboardEntry(updated);
+    setLeaderboardEntries((prev) => {
+      const map = new Map(prev.map((e) => [e.key, e]));
+      map.set(myEntry.key, myEntry);
+      return Array.from(map.values());
+    });
+    if (account?.key && db && user) {
+      setDoc(doc(db, 'leaderboard', `${SAVE_ID}_${account.key}`), {
+        ...myEntry,
+        updatedAt: Date.now()
+      }, { merge: true }).catch(() => {});
+    }
+    showToast(`已更新公開代號為「${cleanName}」！`, 'success');
+  };
+
+  const getWantedNemesisList = () => {
+    const mObj = playerDataRef.current.mastery || {};
+    const counts = playerDataRef.current.mistakeCounts || {};
+    const list = [];
+    Object.entries(counts).forEach(([id, failCount]) => {
+      if (failCount < 2 || (mObj[id] || 0) > 0) return;
+      let type = null;
+      let item = null;
+      if (VOCAB_IDS.has(id)) { type = 'vocab'; item = VOCAB_DATA.find((x) => x.id === id); }
+      else if (SORT_IDS.has(id)) { type = 'sort'; item = GRAMMAR_SORT_DATA.find((x) => x.id === id); }
+      else if (TYPE_IDS.has(id)) { type = 'type'; item = GRAMMAR_TYPE_DATA.find((x) => x.id === id); }
+      else if (MCQ_IDS.has(id)) { type = 'mcq'; item = GRAMMAR_MCQ_DATA.find((x) => x.id === id); }
+      else if (READING_IDS.has(id)) { type = 'reading'; item = READING_DATA.find((x) => x.id === id); }
+      if (type && item) {
+        list.push({
+          id,
+          type,
+          data: item,
+          failCount,
+          label: getEncounterLabel(type, item)
+        });
+      }
+    });
+    return list.sort((a, b) => b.failCount - a.failCount);
+  };
+
+  const handleStartNemesisDuel = (target) => {
+    if (!target) return;
+    setShowWantedBoard(false);
+    sfx.playWarning();
+    startWaveRun('nemesis_duel', [{ wave: 3, type: target.type, data: target.data }]);
+  };
+
+  const handleSelectUiTheme = (themeId) => {
+    const updated = { ...playerDataRef.current, uiTheme: themeId };
+    saveGame(updated);
+    sfx.playSelect();
+    const label = themeId === 'auto' ? '自動跟隨套裝' : (UI_THEMES.find((t) => t.id === themeId)?.name || '青藍駭客');
+    showToast(`🎨 全域介面主題已切換為【${label}】！`, 'success');
+  };
+
   // ==========================================
   // 抽獎核心運算 (含 UP 權重、保底、變色偽裝)
   // ==========================================
@@ -2630,22 +2763,30 @@ export default function App() {
   const isBossBattle = screen === 'battle' && waveState.currentWave === 3 && combatUI.type !== 'potion';
   const isFeverActive = screen === 'battle' && combo >= 5;
   const activeSetTheme = (activeSetBonus && SET_THEMES[activeSetBonus.key]) || (equippedVFX?.set && SET_THEMES[equippedVFX.set]) || null;
+  const selectedUiThemeObj = playerData.uiTheme && playerData.uiTheme !== 'auto'
+    ? UI_THEMES.find((t) => t.id === playerData.uiTheme && isThemeUnlocked(t, playerData))
+    : null;
+  const resolvedShellBorder = selectedUiThemeObj?.border || (activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50');
+  const resolvedHeaderBorder = selectedUiThemeObj?.headerBorder || 'border-cyan-800/80';
+  const resolvedShareThemeKey = selectedUiThemeObj?.shareKey || (activeSetBonus?.key === 'sakura' ? 'sakura' : (activeSetBonus?.key === 'mythic' ? 'void' : 'default'));
 
   const ambientThemeKey = isFeverActive
     ? 'fever'
     : (isNemesisBattle || isBossBattle)
       ? 'boss'
-      : (activeSetTheme ? activeSetTheme.ambient : 'default');
+      : (selectedUiThemeObj ? selectedUiThemeObj.ambient : (activeSetTheme ? activeSetTheme.ambient : 'default'));
 
   const ambientGlowStyle = isFeverActive
     ? 'radial-gradient(circle at 50% 28%, rgba(251, 191, 36, 0.28) 0%, rgba(244, 63, 94, 0.16) 45%, transparent 78%)'
     : isNemesisBattle || isBossBattle
       ? 'radial-gradient(circle at 50% 30%, rgba(244, 63, 94, 0.26) 0%, rgba(153, 27, 27, 0.1) 45%, transparent 75%)'
-      : (activeSetTheme
-        ? activeSetTheme.glow
-        : (screen === 'battle' && combo >= 3
-          ? 'radial-gradient(circle at 50% 30%, rgba(251, 191, 36, 0.2) 0%, rgba(245, 158, 11, 0.06) 45%, transparent 75%)'
-          : 'radial-gradient(circle at 50% 28%, rgba(6, 182, 212, 0.18) 0%, rgba(16, 185, 129, 0.05) 45%, transparent 75%)'));
+      : (selectedUiThemeObj
+        ? selectedUiThemeObj.glow
+        : (activeSetTheme
+          ? activeSetTheme.glow
+          : (screen === 'battle' && combo >= 3
+            ? 'radial-gradient(circle at 50% 30%, rgba(251, 191, 36, 0.2) 0%, rgba(245, 158, 11, 0.06) 45%, transparent 75%)'
+            : 'radial-gradient(circle at 50% 28%, rgba(6, 182, 212, 0.18) 0%, rgba(16, 185, 129, 0.05) 45%, transparent 75%)')));
 
   const handleGachaChargeTap = (boost, rarity) => {
     sfx.playGachaTap(boost);
@@ -2654,7 +2795,7 @@ export default function App() {
   };
 
   return (
-    <div ref={appShellRef} className={`h-[100dvh] max-h-[100dvh] w-full bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50'} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''} ${hitStop ? 'hit-stop-active' : ''}`}>
+    <div ref={appShellRef} className={`h-[100dvh] max-h-[100dvh] w-full bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${resolvedShellBorder} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''} ${hitStop ? 'hit-stop-active' : ''}`}>
 
       {/* Cyber Atmosphere Layers */}
       <div className={`absolute inset-0 pointer-events-none z-0 ${isFeverActive ? 'cyber-grid-fever' : 'cyber-grid-bg'}`} />
@@ -2782,11 +2923,53 @@ export default function App() {
         onClose={() => setForgeTargetItem(null)}
       />
 
+      {/* --- 賽博戰績海報預覽 --- */}
+      <ShareCardModal
+        isOpen={Boolean(shareCardPayload)}
+        cardPayload={shareCardPayload}
+        onClose={() => setShareCardPayload(null)}
+        onNotify={showToast}
+      />
+
+      {/* --- 駭客殿堂排行榜 --- */}
+      <LeaderboardModal
+        isOpen={showLeaderboard}
+        onClose={() => setShowLeaderboard(false)}
+        entries={leaderboardEntries}
+        currentAccountKey={account?.key || 'local_player'}
+        currentNickname={playerData.nickname || (account?.key ? `駭客-${account.key.slice(-4)}` : '本機駭客')}
+        onSaveNickname={handleSaveNickname}
+        isSyncing={isLeaderboardSyncing}
+      />
+
+      {/* --- 宿敵通緝令牆 --- */}
+      <WantedBoardModal
+        isOpen={showWantedBoard}
+        onClose={() => setShowWantedBoard(false)}
+        wantedList={getWantedNemesisList()}
+        nemesisSlainCount={playerData.nemesisSlainCount || 0}
+        onStartDuel={handleStartNemesisDuel}
+      />
+
       {/* --- 戰後大腦語譯戰報 --- */}
-      <BattleReportModal report={battleReport} onClose={() => setBattleReport(null)} />
+      <BattleReportModal
+        report={battleReport}
+        onClose={() => setBattleReport(null)}
+        onShareCard={(rep) => {
+          setShareCardPayload({
+            mode: 'report',
+            playerName: playerData.nickname || (account?.key ? `駭客-${account.key.slice(-4)}` : '本機駭客'),
+            rankInfo: rep?.rankInfo || computeSkillProfile(playerData),
+            report: rep,
+            playerData,
+            purificationRate,
+            themeKey: resolvedShareThemeKey
+          });
+        }}
+      />
 
       {/* --- Header --- */}
-      <header className="bg-gray-900/90 backdrop-blur-md p-4 border-b border-cyan-800/80 flex flex-col gap-2 z-10 shrink-0">
+      <header className={`bg-gray-900/90 backdrop-blur-md p-4 border-b ${resolvedHeaderBorder} flex flex-col gap-2 z-10 shrink-0 transition-colors`}>
         <div className="flex justify-between items-center text-sm gap-2">
           <div className="flex flex-col min-w-0">
             <span className="text-cyan-400 font-black font-cyber tracking-wider flex items-center gap-1.5"><Terminal size={16}/> N4 語譯駭客</span>
@@ -2866,12 +3049,19 @@ export default function App() {
                   </span>
                   <span className="text-[10px] text-gray-500 font-bold">({masteredCount}/{TOTAL_ENEMIES})</span>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
                   <button
                     onClick={() => setShowDetailedProgress(!showDetailedProgress)}
-                    className="text-[10px] text-cyan-400 hover:text-cyan-200 font-bold underline"
+                    className="text-[10px] text-cyan-400 hover:text-cyan-200 font-bold underline mr-0.5"
                   >
                     {showDetailedProgress ? '收合' : '詳情'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenLeaderboard}
+                    className="px-2 py-1 rounded-full text-[10px] font-black flex items-center gap-0.5 border bg-gray-800 text-amber-300 border-amber-600/60 hover:bg-gray-700 active:scale-95 transition-transform"
+                  >
+                    🏆 排行
                   </button>
                   <button
                     onClick={() => setShowBounties(!showBounties)}
@@ -3069,9 +3259,13 @@ export default function App() {
                     {vocabHintEnabled && <span className="text-cyan-400">• 💡提示</span>}
                   </div>
                   {nemesisPendingCount > 0 && (
-                    <span className="text-[10px] text-rose-400 font-bold mt-0.5">
-                      🔴 目前有 {nemesisPendingCount} 題宿敵潛伏於題庫中
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowWantedBoard(true)}
+                      className="text-[10px] text-rose-300 hover:text-rose-200 font-black mt-0.5 text-left underline"
+                    >
+                      🔴 目前有 {nemesisPendingCount} 題宿敵潛伏（點擊查看通緝令單挑！）
+                    </button>
                   )}
                 </div>
                 <button
@@ -3336,7 +3530,61 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-6 pb-4">
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col gap-6 pb-4">
+
+                {/* 🎨 全域介面主題切換 */}
+                <div className="bg-gray-900/80 border border-cyan-800/50 rounded-2xl p-3.5 space-y-2.5 shrink-0">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="text-cyan-300 flex items-center gap-1.5">
+                      <Palette size={14} /> 全域介面主題（霓虹 Skins）
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectUiTheme('auto')}
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-black border ${
+                        (playerData.uiTheme || 'auto') === 'auto'
+                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                          : 'bg-gray-950 border-gray-700 text-gray-400'
+                      }`}
+                    >
+                      自動跟隨套裝
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {UI_THEMES.map((theme) => {
+                      const unlocked = isThemeUnlocked(theme, playerData);
+                      const isActive = playerData.uiTheme === theme.id;
+                      return (
+                        <button
+                          key={theme.id}
+                          type="button"
+                          disabled={!unlocked}
+                          onClick={() => handleSelectUiTheme(theme.id)}
+                          className={`p-2.5 rounded-xl border-2 text-left transition-all flex flex-col gap-1 ${
+                            isActive
+                              ? 'border-white bg-gray-800 shadow-[0_0_16px_rgba(255,255,255,0.25)]'
+                              : unlocked
+                                ? 'border-gray-700 bg-gray-950/90 hover:border-gray-500 active:scale-95'
+                                : 'border-gray-800 bg-gray-950/50 opacity-55 cursor-not-allowed'
+                          }`}
+                        >
+                          <div className={`h-2 w-full rounded-full bg-gradient-to-r ${theme.previewGrad}`} />
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-black text-white truncate">{theme.name}</span>
+                            {isActive ? (
+                              <CheckCircle2 size={13} className="text-cyan-300 shrink-0" />
+                            ) : !unlocked ? (
+                              <Lock size={12} className="text-gray-500 shrink-0" />
+                            ) : null}
+                          </div>
+                          <span className="text-[9px] text-gray-400 leading-tight break-words">
+                            {unlocked ? `✅ ${theme.badge}` : `🔒 ${theme.unlockHint}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 {/* 圖鑑里程碑進度與領獎 */}
                 <div className="bg-gray-900/80 border border-amber-800/40 rounded-2xl p-3.5 flex flex-col gap-3">
@@ -3449,7 +3697,22 @@ export default function App() {
 
         {/* --- 日語能力樹＆圖鑑 --- */}
         {screen === 'codex' && (
-          <CodexScreen playerData={playerData} onBack={() => setScreen('menu')} hideBack={true} />
+          <CodexScreen
+            playerData={playerData}
+            onBack={() => setScreen('menu')}
+            hideBack={true}
+            onShareCard={(prof) => {
+              setShareCardPayload({
+                mode: 'profile',
+                playerName: playerData.nickname || (account?.key ? `駭客-${account.key.slice(-4)}` : '本機駭客'),
+                rankInfo: prof,
+                playerData,
+                purificationRate,
+                themeKey: resolvedShareThemeKey
+              });
+            }}
+            onOpenLeaderboard={handleOpenLeaderboard}
+          />
         )}
 
         {/* --- 戰鬥畫面 --- */}
@@ -4433,15 +4696,24 @@ export default function App() {
         {/* --- 錯誤日誌 --- */}
         {screen === 'records' && (
           <div className="flex-1 min-h-0 p-4 flex flex-col h-full">
-            <div className="flex items-center justify-between mb-6 gap-2 shrink-0">
+            <div className="flex items-center justify-between mb-6 gap-2 shrink-0 flex-wrap">
               <h2 className="text-orange-400 font-black text-2xl flex items-center gap-2"><Database /> 錯誤日誌</h2>
-              <button
-                onClick={() => startWaveRun('mistakes')}
-                disabled={(playerData.mistakes || []).length === 0}
-                className="bg-orange-600 hover:bg-orange-500 disabled:bg-gray-800 disabled:text-gray-600 text-white px-4 py-2 rounded-xl font-black text-sm flex items-center gap-1.5 shadow-lg active:scale-95 transition-transform"
-              >
-                <Flame size={16} /> 錯題特訓 ({(playerData.mistakes || []).length})
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowWantedBoard(true)}
+                  className="bg-rose-950 hover:bg-rose-900 border border-rose-500/80 text-rose-200 px-3 py-2 rounded-xl font-black text-xs flex items-center gap-1 shadow-md active:scale-95 transition-transform"
+                >
+                  <Swords size={14} /> 🔴 通緝令
+                </button>
+                <button
+                  onClick={() => startWaveRun('mistakes')}
+                  disabled={(playerData.mistakes || []).length === 0}
+                  className="bg-orange-600 hover:bg-orange-500 disabled:bg-gray-800 disabled:text-gray-600 text-white px-3 py-2 rounded-xl font-black text-xs flex items-center gap-1 shadow-lg active:scale-95 transition-transform"
+                >
+                  <Flame size={14} /> 錯題特訓 ({(playerData.mistakes || []).length})
+                </button>
+              </div>
             </div>
             <div className="overflow-y-auto flex-1 min-h-0 gap-4 flex flex-col pb-4">
               {(playerData.mistakes || []).length === 0 ? <div className="text-gray-500 text-center mt-10 font-bold">完美通關，尚無錯誤紀錄</div> : null}
