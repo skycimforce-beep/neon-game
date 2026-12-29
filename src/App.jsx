@@ -20,6 +20,7 @@ import { LimitBreakOverlay } from './components/LimitBreakOverlay';
 import { LootBoxModal } from './components/LootBoxModal';
 import { ShopBannerHero } from './components/ShopBannerHero';
 import { TiltCard } from './components/TiltCard';
+import { AudioVisualizer } from './components/AudioVisualizer';
 import { pickWaveProtocols, SET_THEMES } from './data/protocols';
 import { HIDDEN_ACHIEVEMENTS, evaluateRunAchievements } from './data/achievements';
 import { DAILY_BOUNTY_DEFS, normalizeDailyBounties, rollVictoryLootBox } from './data/dailyBounties';
@@ -32,7 +33,7 @@ import {
   analyzeReadingPassage,
   computeSkillProfile
 } from './utils/learningProgress';
-import { Terminal, Shield, Zap, BookOpen, AlertTriangle, Play, ShoppingCart, Trophy, Coins, Gift, Clock, Heart, FastForward, Pause, RotateCcw, XOctagon, PlayCircle, FileText, Database, CalendarCheck, Settings, History, Plus, Trash2, Hexagon, Sparkles, Star, Info, Backpack, CheckCircle2, Lock, Search, Target, X, Flame, Award, Volume2, VolumeX, Layers, Brain, Eye, Swords, Mail, Smartphone, LogOut, SlidersHorizontal, Cpu, Music, Ticket } from 'lucide-react';
+import { Terminal, Shield, Zap, BookOpen, AlertTriangle, Play, ShoppingCart, Trophy, Coins, Gift, Clock, Heart, FastForward, Pause, RotateCcw, XOctagon, PlayCircle, FileText, Database, CalendarCheck, Settings, History, Plus, Trash2, Hexagon, Sparkles, Star, Info, Backpack, CheckCircle2, Lock, Search, Target, X, Flame, Award, Volume2, VolumeX, Layers, Brain, Eye, Swords, Mail, Smartphone, LogOut, SlidersHorizontal, Cpu, Music, Ticket, Radio, Hammer, Share2, Palette, Download } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
@@ -70,6 +71,7 @@ const VALID_ENEMY_IDS = new Set([...VOCAB_IDS, ...SORT_IDS, ...TYPE_IDS, ...MCQ_
 const PRACTICE_MODES = [
   { id: 'mixed', label: '綜合闖關', desc: '全題型 3 波挑戰' },
   { id: 'blitz', label: '⚡ 60秒連斬', desc: '答對加秒極限競速' },
+  { id: 'listening', label: '📡 聲波攔截', desc: '聽音辨義・N4 聽力突擊' },
   { id: 'vocab', label: '單字特訓', desc: '讀音＋詞義辨析' },
   { id: 'sort', label: '文法重組', desc: '句子結構排序' },
   { id: 'type', label: '動詞變化', desc: '活用形詠唱輸入' },
@@ -180,6 +182,43 @@ export default function App() {
   useEffect(() => { playerDataRef.current = playerData; }, [playerData]);
 
   const vfxCanvasRef = useRef(null);
+  const appShellRef = useRef(null);
+  const lastTapOriginRef = useRef({ x: 0.5, y: 0.72 });
+  const hitStopTimerRef = useRef(null);
+  const [hitStop, setHitStop] = useState(false);
+
+  const captureTapOrigin = (e) => {
+    try {
+      const shellRect = appShellRef.current?.getBoundingClientRect();
+      if (!shellRect || shellRect.width <= 0 || shellRect.height <= 0) {
+        lastTapOriginRef.current = { x: 0.5, y: 0.72 };
+        return;
+      }
+      const targetRect = e?.currentTarget?.getBoundingClientRect?.();
+      const px = targetRect && targetRect.width > 0
+        ? targetRect.left + targetRect.width / 2
+        : (e?.clientX || shellRect.left + shellRect.width * 0.5);
+      const py = targetRect && targetRect.height > 0
+        ? targetRect.top + targetRect.height / 2
+        : (e?.clientY || shellRect.top + shellRect.height * 0.72);
+      lastTapOriginRef.current = {
+        x: Math.max(0.08, Math.min(0.92, (px - shellRect.left) / shellRect.width)),
+        y: Math.max(0.15, Math.min(0.92, (py - shellRect.top) / shellRect.height))
+      };
+    } catch {
+      lastTapOriginRef.current = { x: 0.5, y: 0.72 };
+    }
+  };
+
+  const triggerHitStop = () => {
+    setHitStop(true);
+    if (hitStopTimerRef.current) clearTimeout(hitStopTimerRef.current);
+    hitStopTimerRef.current = setTimeout(() => {
+      hitStopTimerRef.current = null;
+      setHitStop(false);
+    }, 95);
+  };
+
   const runStatsRef = useRef({
     responseTimes: [],
     flashCount: 0,
@@ -263,6 +302,7 @@ export default function App() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     if (limitTimerRef.current) clearTimeout(limitTimerRef.current);
+    if (hitStopTimerRef.current) clearTimeout(hitStopTimerRef.current);
   }, []);
 
   const [shopTab, setShopTab] = useState('gacha');
@@ -547,6 +587,33 @@ export default function App() {
         };
       }
     }
+    if (encounter.type === 'listening') {
+      const listeningMode = Math.random() < 0.5 ? 'meaning' : 'kanji';
+      const usedIds = new Set([encounter.data.id]);
+      const usedVals = new Set([listeningMode === 'meaning' ? encounter.data.usage : stripRuby(encounter.data.ch)]);
+      const distractors = [];
+      for (const v of shuffle(VOCAB_DATA)) {
+        const val = listeningMode === 'meaning' ? v.usage : v.ch;
+        const plainVal = listeningMode === 'meaning' ? v.usage : stripRuby(v.ch);
+        if (!usedIds.has(v.id) && val && !usedVals.has(plainVal)) {
+          usedIds.add(v.id);
+          usedVals.add(plainVal);
+          distractors.push(val);
+          if (distractors.length >= 3) break;
+        }
+      }
+      const correctVal = listeningMode === 'meaning' ? encounter.data.usage : encounter.data.ch;
+      uiState.data = {
+        ...encounter.data,
+        listeningMode,
+        showListeningKana: false,
+        options: shuffle([correctVal, ...distractors])
+      };
+      sfx.playSonarPing();
+      setTimeout(() => {
+        if (tts.isSupported()) tts.speak(encounter.data.ch, 0.9);
+      }, 260);
+    }
     if (encounter.type === 'potion') {
       const indexedOptions = encounter.data.options.map((opt, idx) => ({
         opt,
@@ -630,12 +697,14 @@ export default function App() {
     return shuffle(queue).slice(0, 10).sort((a, b) => a.wave - b.wave);
   };
 
-  const startWaveRun = (modeOverride = null) => {
+  const startWaveRun = (modeOverride = null, customQueue = null) => {
     sfx.init();
     const targetMode = typeof modeOverride === 'string' ? modeOverride : practiceMode;
     let fullQueue;
 
-    if (targetMode === 'mistakes') {
+    if (Array.isArray(customQueue) && customQueue.length > 0) {
+      fullQueue = customQueue;
+    } else if (targetMode === 'mistakes') {
       fullQueue = buildMistakesQueue();
       if (fullQueue.length === 0) {
         if (screen === 'battle') {
@@ -648,6 +717,8 @@ export default function App() {
       const blitzVocab = getUnmastered(VOCAB_DATA, 24).map(q => ({ wave: 1, type: 'vocab', data: q }));
       const blitzMcq = getUnmastered(GRAMMAR_MCQ_DATA, 12).map(q => ({ wave: 1, type: 'mcq', data: q }));
       fullQueue = shuffle([...blitzVocab, ...blitzMcq]);
+    } else if (targetMode === 'listening') {
+      fullQueue = getUnmastered(VOCAB_DATA, 6).map((q, idx) => ({ wave: idx < 2 ? 1 : (idx < 4 ? 2 : 3), type: 'listening', data: q }));
     } else if (targetMode === 'vocab') {
       fullQueue = getUnmastered(VOCAB_DATA, 6).map((q, idx) => ({ wave: idx < 2 ? 1 : (idx < 4 ? 2 : 3), type: 'vocab', data: q }));
     } else if (targetMode === 'sort') {
@@ -1195,7 +1266,7 @@ export default function App() {
 
     // Tactical Limit Break battlefield effect: eliminate ALL wrong choices or decode heavy hints!
     const type = combatUI.type;
-    if (type === 'vocab' || type === 'mcq' || type === 'reading' || type === 'potion') {
+    if (type === 'vocab' || type === 'listening' || type === 'mcq' || type === 'reading' || type === 'potion') {
       let options = [];
       let correctIdx = -1;
       if (type === 'vocab') {
@@ -1203,6 +1274,11 @@ export default function App() {
         const expected = combatUI.data.vocabMode === 'meaning' ? combatUI.data.usage : combatUI.data.answers?.[0];
         correctIdx = options.findIndex(o => o === expected);
         if (tts.isSupported()) tts.speak(combatUI.data.ch);
+      } else if (type === 'listening') {
+        options = combatUI.data.options || [];
+        const expected = combatUI.data.listeningMode === 'meaning' ? combatUI.data.usage : combatUI.data.ch;
+        correctIdx = options.findIndex(o => o === expected);
+        if (tts.isSupported()) tts.speak(combatUI.data.ch, 0.85);
       } else if (type === 'mcq' || type === 'potion') {
         options = combatUI.data.options || [];
         correctIdx = combatUI.data.correct;
@@ -1364,12 +1440,16 @@ export default function App() {
     if (scanCharges <= 0 || isAnsweringRef.current || feedback.show || isPaused || !combatUI.data) return;
 
     const type = combatUI.type;
-    if (type === 'vocab' || type === 'mcq' || type === 'reading' || type === 'potion') {
+    if (type === 'vocab' || type === 'listening' || type === 'mcq' || type === 'reading' || type === 'potion') {
       let options = [];
       let correctIdx = -1;
       if (type === 'vocab') {
         options = combatUI.data.options || [];
         const expected = combatUI.data.vocabMode === 'meaning' ? combatUI.data.usage : combatUI.data.answers?.[0];
+        correctIdx = options.findIndex(o => o === expected);
+      } else if (type === 'listening') {
+        options = combatUI.data.options || [];
+        const expected = combatUI.data.listeningMode === 'meaning' ? combatUI.data.usage : combatUI.data.ch;
         correctIdx = options.findIndex(o => o === expected);
       } else if (type === 'mcq' || type === 'potion') {
         options = combatUI.data.options || [];
@@ -1424,7 +1504,7 @@ export default function App() {
 
   const getEncounterLabel = (type, data) => {
     if (!data) return '';
-    if (type === 'vocab') return data.ch;
+    if (type === 'vocab' || type === 'listening') return data.ch;
     if (type === 'sort') return `${data.context} ${data.example || ''}`.trim();
     if (type === 'type') return `${data.base} → ${data.correct}`;
     if (type === 'mcq') return data.options?.[data.correct] || data.question;
@@ -1581,6 +1661,21 @@ export default function App() {
           setBlitzTimeLeft(t => Math.min(60, t + 2));
         }
 
+        // Listening Intercept bonus gold!
+        if (combatUI.type === 'listening') {
+          questionGold += 15;
+          runStatsRef.current.bonusGold += 15;
+        }
+
+        // Awakened equipment cosmetic bonus (+5% gold per forge star)
+        const activeForgeLv = Math.max(
+          pData.itemLevels?.[equippedVFX?.id] || 0,
+          pData.itemLevels?.[equippedSkin?.id] || 0
+        );
+        if (activeForgeLv > 0) {
+          questionGold = Math.round(questionGold * (1 + activeForgeLv * 0.05));
+        }
+
         // Golden Glitch Jackpot!
         if (combatUI.isGolden) {
           questionGold += 80;
@@ -1625,6 +1720,11 @@ export default function App() {
           pData.mistakeCounts[qId] = 0;
         }
 
+        if (waveState.mode === 'nemesis_duel') {
+          questionGold += 30;
+          runStatsRef.current.bonusGold += 30;
+        }
+
         if (waveState.mode === 'mistakes') {
           const prevLen = (pData.mistakes || []).length;
           pData.mistakes = (pData.mistakes || []).filter(m => m.id !== qId && m.q !== mistakeInfo?.q);
@@ -1639,8 +1739,12 @@ export default function App() {
         runStatsRef.current.battleGold += questionGold;
       }
 
-      // Dynamic Sound Engine 2.0 + Canvas 2D Particle VFX + Haptics!
+      // Dynamic Sound Engine 2.0 + Canvas 2D Particle VFX + Beams + Hit-Stop + Haptics!
       const isBigHit = Boolean(isFlashRead || luckyBonus || combatUI.isGolden || defeatedNemesis || isFeverNow || limitBuffTurns > 0);
+      const equippedForgeLevel = Math.max(
+        pData.itemLevels?.[equippedVFX?.id] || 0,
+        pData.itemLevels?.[equippedSkin?.id] || 0
+      );
       if (combatUI.type === 'potion') {
         sfx.playHeal();
         sfx.haptic(15);
@@ -1649,6 +1753,18 @@ export default function App() {
         triggerImpactFlash('emerald');
         vfxCanvasRef.current?.triggerHeal(0.5, 0.28);
       } else {
+        const origin = lastTapOriginRef.current || { x: 0.5, y: 0.72 };
+        sfx.playLaserShot(isBigHit);
+        vfxCanvasRef.current?.triggerBeam({
+          fromX: origin.x,
+          fromY: origin.y,
+          toX: 0.5,
+          toY: 0.25,
+          style: equippedVFX?.id || 'default',
+          isCrit: isBigHit,
+          isGolden: Boolean(combatUI.isGolden),
+          forgeLevel: equippedForgeLevel
+        });
         sfx.playHit(newCombo, isBigHit, isFeverNow);
         sfx.haptic(isBigHit ? [20, 15, 25] : 12);
         setTimeout(() => sfx.playShatter(), 110);
@@ -1657,7 +1773,10 @@ export default function App() {
         const prefix = combatUI.isGolden ? '💎 ' : (isFlashRead || luckyBonus || isFeverNow ? '⚡ ' : '');
         const blitzTag = waveState.mode === 'blitz' ? ' (+2s)' : '';
         triggerDamageNumber(`${prefix}+${questionGold} G${blitzTag}`, isBigHit || questionGold >= 20);
-        if (isBigHit || waveState.currentWave === 3) triggerScreenShake();
+        if (isBigHit || waveState.currentWave === 3) {
+          triggerScreenShake();
+          triggerHitStop();
+        }
         triggerImpactFlash(combatUI.isGolden || isFlashRead ? 'gold' : 'white');
 
         vfxCanvasRef.current?.triggerAttack({
@@ -1666,8 +1785,24 @@ export default function App() {
           isFever: isFeverNow,
           isGolden: Boolean(combatUI.isGolden),
           x: 0.5,
-          y: 0.27
+          y: 0.27,
+          forgeLevel: equippedForgeLevel
         });
+
+        if (waveState.currentWave === 3 && combatUI.type !== 'reading') {
+          vfxCanvasRef.current?.triggerArmorBreak({ x: 0.5, y: 0.25, isFullBreak: true });
+          sfx.playArmorBreak(true);
+        }
+
+        if (waveState.mode === 'nemesis_duel') {
+          sfx.playWantedStamp();
+          triggerArcadeBanner({
+            kind: 'eliminated',
+            code: 'BOUNTY COLLECTED // +60G',
+            title: 'ELIMINATED',
+            subtitle: '☠️ 宿敵通緝目標已處決！'
+          }, 1450);
+        }
 
         if (combatUI.isGolden) {
           vfxCanvasRef.current?.triggerCoinRain(34);
@@ -1835,8 +1970,9 @@ export default function App() {
     handleNext(playerDataRef.current.hp, shouldRequeue);
   };
 
-  const handleVocabClick = (opt) => {
+  const handleVocabClick = (opt, e = null) => {
     if (!combatUI.data || isBattleScrollGuarded()) return;
+    captureTapOrigin(e);
     const isMeaningMode = combatUI.data.vocabMode === 'meaning';
     const expected = isMeaningMode ? combatUI.data.usage : combatUI.data.answers[0];
     const correctDisplay = isMeaningMode ? `${combatUI.data.answers[0]}（${combatUI.data.usage}）` : combatUI.data.answers[0];
@@ -1844,6 +1980,20 @@ export default function App() {
       q: combatUI.data.ch,
       a: correctDisplay,
       exp: combatUI.data.usage,
+      example: combatUI.data.example,
+      exampleZh: combatUI.data.exampleZh
+    });
+  };
+  const handleListeningClick = (opt, e = null) => {
+    if (!combatUI.data || isBattleScrollGuarded()) return;
+    captureTapOrigin(e);
+    const isMeaningMode = combatUI.data.listeningMode === 'meaning';
+    const expected = isMeaningMode ? combatUI.data.usage : combatUI.data.ch;
+    const correctDisplay = `${combatUI.data.ch}（${combatUI.data.usage}）`;
+    processAnswer(opt === expected, 0, {
+      q: `📡 聲波攔截：${combatUI.data.ch}`,
+      a: correctDisplay,
+      exp: `${combatUI.data.usage}（🎧 聽力攔截賞金 +15G）`,
       example: combatUI.data.example,
       exampleZh: combatUI.data.exampleZh
     });
@@ -1899,8 +2049,9 @@ export default function App() {
     });
     processAnswer(isCorrect, 0, { q: combatUI.data.prompt, a: correctLabel, exp: combatUI.data.translation, example: combatUI.data.example, exampleZh: combatUI.data.exampleZh });
   };
-  const handlePotionClick = (idx) => {
+  const handlePotionClick = (idx, e = null) => {
     if (!combatUI.data || isBattleScrollGuarded()) return;
+    captureTapOrigin(e);
     const correctOpt = combatUI.data.options[combatUI.data.correct];
     const fullSentence = combatUI.data.context.includes('___')
       ? combatUI.data.context.replace('___', correctOpt)
@@ -1913,13 +2064,15 @@ export default function App() {
       exampleZh: combatUI.data.translation
     });
   };
-  const handleMcqClick = (idx) => {
+  const handleMcqClick = (idx, e = null) => {
     if (!combatUI.data || isBattleScrollGuarded()) return;
+    captureTapOrigin(e);
     processAnswer(idx === combatUI.data.correct, 0, { q: combatUI.data.question, a: combatUI.data.options[combatUI.data.correct], exp: combatUI.data.explanation, example: combatUI.data.example, exampleZh: combatUI.data.exampleZh });
   };
 
-  const handleReadingClick = (idx) => {
+  const handleReadingClick = (idx, e = null) => {
     if(!combatUI.data || !combatUI.data.questions || isAnsweringRef.current || isBattleScrollGuarded()) return;
+    captureTapOrigin(e);
     const qData = combatUI.data.questions[combatUI.readingStep];
 
     const optionsText = qData.optionTranslations && qData.optionTranslations.length > 0
@@ -1939,17 +2092,51 @@ export default function App() {
     if (idx === qData.correct) {
       if (combatUI.readingStep < combatUI.data.questions.length - 1) {
         const nextC = combo + 1;
+        const isBreakingLastArmor = combatUI.readingStep === combatUI.data.questions.length - 2;
+        const origin = lastTapOriginRef.current || { x: 0.5, y: 0.72 };
+        const forgeLv = Math.max(
+          playerDataRef.current.itemLevels?.[equippedVFX?.id] || 0,
+          playerDataRef.current.itemLevels?.[equippedSkin?.id] || 0
+        );
         setCombo(nextC);
         if (nextC > runStatsRef.current.maxCombo) runStatsRef.current.maxCombo = nextC;
-        sfx.playHit(nextC, nextC >= 5, nextC >= 5);
+        sfx.playLaserShot(isBreakingLastArmor || nextC >= 5);
+        vfxCanvasRef.current?.triggerBeam({
+          fromX: origin.x,
+          fromY: origin.y,
+          toX: 0.5,
+          toY: 0.22,
+          style: equippedVFX?.id || 'default',
+          isCrit: isBreakingLastArmor || nextC >= 5,
+          isBreak: isBreakingLastArmor,
+          forgeLevel: forgeLv
+        });
+        sfx.playArmorBreak(isBreakingLastArmor);
+        vfxCanvasRef.current?.triggerArmorBreak({ x: 0.5, y: 0.22, isFullBreak: isBreakingLastArmor });
         vfxCanvasRef.current?.triggerAttack({
           style: equippedVFX?.id || 'default',
-          isCrit: nextC >= 5,
+          isCrit: isBreakingLastArmor || nextC >= 5,
           isFever: nextC >= 5,
           x: 0.5,
-          y: 0.22
+          y: 0.22,
+          forgeLevel: forgeLv
         });
-        triggerImpactFlash('white');
+        triggerHitStop();
+        triggerScreenShake();
+        triggerImpactFlash(isBreakingLastArmor ? 'gold' : 'white');
+        if (isBreakingLastArmor) {
+          const updated = { ...playerDataRef.current, gold: (playerDataRef.current.gold || 0) + 40 };
+          runStatsRef.current.battleGold += 40;
+          runStatsRef.current.bonusGold += 40;
+          saveGame(updated);
+          triggerArcadeBanner({
+            kind: 'break',
+            code: 'SHIELD SHATTERED // +40G',
+            title: '💥 ARMOR BREAK!!',
+            subtitle: '霸主護甲全破！最後一擊直擊核心！'
+          }, 1350);
+          vfxCanvasRef.current?.triggerCoinRain(16);
+        }
         setEliminatedOptions([]);
         setCombatUI(prev => ({ ...prev, readingStep: prev.readingStep + 1 }));
         triggerFx('slash');
@@ -2349,7 +2536,7 @@ export default function App() {
   };
 
   return (
-    <div className={`h-[100dvh] max-h-[100dvh] w-full bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50'} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''}`}>
+    <div ref={appShellRef} className={`h-[100dvh] max-h-[100dvh] w-full bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50'} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''} ${hitStop ? 'hit-stop-active' : ''}`}>
 
       {/* Cyber Atmosphere Layers */}
       <div className={`absolute inset-0 pointer-events-none z-0 ${isFeverActive ? 'cyber-grid-fever' : 'cyber-grid-bg'}`} />
@@ -3227,6 +3414,13 @@ export default function App() {
                          return (remaining / totalQ) * 100;
                        })()
                      : (isHitNow || killedMonster ? 0 : 100);
+                   const armorMax = combatUI.type === 'reading'
+                     ? Math.max(1, (combatUI.data.questions?.length || 1) - 1)
+                     : (waveState.currentWave === 3 && combatUI.type !== 'potion' ? 1 : 0);
+                   const armorCurrent = combatUI.type === 'reading'
+                     ? Math.max(0, armorMax - combatUI.readingStep)
+                     : (armorMax > 0 ? (killedMonster ? 0 : 1) : 0);
+                   const isBroken = armorMax > 0 && armorCurrent === 0;
                    return (
                      <CyberMonster
                        type={combatUI.type}
@@ -3242,6 +3436,9 @@ export default function App() {
                        damageNumbers={damageNumbers}
                        vfxOverlay={renderVFX()}
                        compact={isLongQuestion}
+                       armorMax={armorMax}
+                       armorCurrent={armorCurrent}
+                       isBroken={isBroken}
                      />
                    );
                  })()}
@@ -3317,7 +3514,7 @@ export default function App() {
                            <button
                              key={i}
                              disabled={isElim}
-                             onClick={() => handleVocabClick(opt)}
+                             onClick={(e) => handleVocabClick(opt, e)}
                              className={`min-w-0 break-words touch-pan-y select-none border-2 p-4 sm:p-5 rounded-xl transition-all font-bold ${
                                isElim
                                  ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
@@ -3325,6 +3522,72 @@ export default function App() {
                              } ${combatUI.data.vocabMode === 'meaning' ? 'text-base sm:text-lg text-left' : 'text-xl text-center'}`}
                            >
                              <RubyText text={opt} showRuby={currentLv === 0 && vocabHintEnabled} />
+                           </button>
+                         );
+                       })}
+                     </div>
+                   </div>
+                 )}
+                 {combatUI.type === 'listening' && (
+                   <div className="w-full min-w-0 flex flex-col gap-3 animate-in slide-in-from-bottom-4">
+                     <div className="w-full min-w-0 bg-gradient-to-br from-emerald-950/65 via-gray-900 to-cyan-950/75 border-2 border-emerald-500/70 rounded-2xl p-3.5 sm:p-4 flex flex-col items-center gap-2.5 shadow-[0_0_25px_rgba(16,185,129,0.28)]">
+                       <div className="flex items-center gap-1.5 text-[11px] font-black font-cyber tracking-widest text-emerald-300">
+                         <Radio size={14} className="animate-pulse" />
+                         SONAR INTERCEPT // 聲波攔截解碼
+                       </div>
+                       <div className="w-full bg-gray-950/80 border border-emerald-700/40 rounded-xl px-3 py-2">
+                         <AudioVisualizer variant="bars" barCount={16} active={true} color="#34d399" accentColor="#22d3ee" className="w-full h-11 pointer-events-none" />
+                       </div>
+                       <div className="text-xs font-bold text-cyan-200 text-center">
+                         {combatUI.data.listeningMode === 'meaning' ? '🎧 聆聽日語訊號，選出正確中文意思' : '🎧 聆聽日語訊號，選出正確漢字／寫法'}
+                       </div>
+                       {combatUI.data.showListeningKana && (
+                         <div className="px-3 py-1 rounded-full bg-amber-950/80 border border-amber-500/60 text-amber-200 text-sm font-black">
+                           假名輔助：{combatUI.data.answers?.[0] || stripRuby(combatUI.data.ch)}
+                         </div>
+                       )}
+                       <div className="flex flex-wrap items-center justify-center gap-2 w-full">
+                         <button
+                           type="button"
+                           onClick={() => { sfx.playSonarPing(); tts.speak(combatUI.data.ch, 1.0); }}
+                           className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-black flex items-center gap-1.5 active:scale-95 transition-transform shadow-md"
+                         >
+                           <Volume2 size={14} /> 重播日語訊號 (1.0x)
+                         </button>
+                         <button
+                           type="button"
+                           onClick={() => tts.speak(combatUI.data.ch, 0.7)}
+                           className="px-3 py-2 rounded-xl bg-cyan-900/90 hover:bg-cyan-800 border border-cyan-500/60 text-cyan-200 text-xs font-black active:scale-95 transition-transform"
+                         >
+                           🐢 慢速解碼 (0.7x)
+                         </button>
+                         <button
+                           type="button"
+                           onClick={() => setCombatUI(prev => ({
+                             ...prev,
+                             data: { ...prev.data, showListeningKana: !prev.data?.showListeningKana }
+                           }))}
+                           className="px-3 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-600 text-gray-200 text-xs font-bold flex items-center gap-1 active:scale-95 transition-transform"
+                         >
+                           <Eye size={13} /> {combatUI.data.showListeningKana ? '隱藏假名' : '顯示假名輔助'}
+                         </button>
+                       </div>
+                     </div>
+                     <div className={`grid gap-2.5 ${combatUI.data.listeningMode === 'meaning' ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                       {(combatUI.data.options || []).map((opt, i) => {
+                         const isElim = eliminatedOptions.includes(i);
+                         return (
+                           <button
+                             key={i}
+                             disabled={isElim}
+                             onClick={(e) => handleListeningClick(opt, e)}
+                             className={`min-w-0 break-words touch-pan-y select-none border-2 p-4 rounded-xl transition-all font-bold ${
+                               isElim
+                                 ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
+                                 : 'bg-gray-800 border-emerald-900/70 hover:border-emerald-400 active:bg-emerald-900 active:scale-95'
+                             } ${combatUI.data.listeningMode === 'meaning' ? 'text-base text-left' : 'text-lg sm:text-xl text-center'}`}
+                           >
+                             <RubyText text={opt} showRuby={false} />
                            </button>
                          );
                        })}
@@ -3422,7 +3685,7 @@ export default function App() {
                            <button
                              key={idx}
                              disabled={isElim}
-                             onClick={() => handleMcqClick(idx)}
+                             onClick={(e) => handleMcqClick(idx, e)}
                              className={`w-full min-w-0 break-words touch-pan-y select-none border-2 p-3.5 sm:p-4 rounded-xl text-left transition-all font-bold leading-loose ${
                                isElim
                                  ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
@@ -3447,8 +3710,8 @@ export default function App() {
                        )}
                      </div>
                      <div className="flex gap-4 mt-4">
-                       <button disabled={eliminatedOptions.includes(0)} onClick={() => handlePotionClick(0)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(0) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-red-900/40 border-red-500/50 active:bg-red-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[0]} showRuby={false} /></span></button>
-                       <button disabled={eliminatedOptions.includes(1)} onClick={() => handlePotionClick(1)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(1) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-blue-900/40 border-blue-500/50 active:bg-blue-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[1]} showRuby={false} /></span></button>
+                       <button disabled={eliminatedOptions.includes(0)} onClick={(e) => handlePotionClick(0, e)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(0) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-red-900/40 border-red-500/50 active:bg-red-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[0]} showRuby={false} /></span></button>
+                       <button disabled={eliminatedOptions.includes(1)} onClick={(e) => handlePotionClick(1, e)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(1) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-blue-900/40 border-blue-500/50 active:bg-blue-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[1]} showRuby={false} /></span></button>
                      </div>
                    </div>
                  )}
@@ -3531,7 +3794,7 @@ export default function App() {
                              <button
                                key={i}
                                disabled={isElim}
-                               onClick={() => handleReadingClick(i)}
+                               onClick={(e) => handleReadingClick(i, e)}
                                className={`w-full min-w-0 break-words touch-pan-y select-none p-3.5 sm:p-4 rounded-xl border-2 text-left transition-transform font-bold leading-loose ${
                                  isElim
                                    ? 'border-gray-800 bg-gray-950/60 text-gray-600 line-through opacity-35 cursor-not-allowed'

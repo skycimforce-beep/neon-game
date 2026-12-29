@@ -36,6 +36,7 @@ export const getMasteryStage = (count = 0, failCount = 0) => {
 
 export const getFlashThreshold = (type) => {
   if (type === 'reading') return 12.0;
+  if (type === 'listening') return 6.0;
   if (type === 'sort' || type === 'type') return 4.8;
   return 2.6;
 };

@@ -7,6 +7,8 @@ export const ArcadeBanner = ({ banner, onDismiss }) => {
   const isFever = banner.kind === 'fever';
   const isAchievement = banner.kind === 'achievement';
   const isNemesis = banner.kind === 'nemesis';
+  const isBreak = banner.kind === 'break';
+  const isEliminated = banner.kind === 'eliminated';
 
   if (isAchievement) {
     return (
@@ -45,31 +47,51 @@ export const ArcadeBanner = ({ banner, onDismiss }) => {
         style={{ animation: 'warning-slam 1.35s ease-out forwards' }}
       >
         {/* Top hazard stripe */}
-        <div className={`w-full h-3 ${isGold ? 'warning-stripes-gold' : (isFever ? 'bg-gradient-to-r from-amber-400 via-rose-500 to-cyan-400' : 'warning-stripes')}`} />
+        <div className={`w-full h-3 ${
+          isGold || isBreak
+            ? 'warning-stripes-gold'
+            : isFever
+              ? 'bg-gradient-to-r from-amber-400 via-rose-500 to-cyan-400'
+              : 'warning-stripes'
+        }`} />
 
         {/* Main neon band */}
         <div
           className={`w-full py-5 px-4 text-center flex flex-col items-center justify-center gap-1 border-y-2 ${
-            isGold
-              ? 'bg-amber-950/95 border-yellow-300 shadow-[0_0_50px_rgba(251,191,36,0.75)]'
-              : isFever
-                ? 'bg-gradient-to-r from-rose-950/95 via-amber-950/95 to-cyan-950/95 border-amber-300 shadow-[0_0_55px_rgba(244,63,94,0.8)]'
-                : 'bg-rose-950/95 border-rose-400 shadow-[0_0_55px_rgba(244,63,94,0.8)]'
+            isEliminated
+              ? 'bg-red-950/95 border-red-400 shadow-[0_0_60px_rgba(239,68,68,0.9)]'
+              : isBreak
+                ? 'bg-gradient-to-r from-amber-950/95 via-orange-950/95 to-rose-950/95 border-amber-300 shadow-[0_0_55px_rgba(251,191,36,0.85)]'
+                : isGold
+                  ? 'bg-amber-950/95 border-yellow-300 shadow-[0_0_50px_rgba(251,191,36,0.75)]'
+                  : isFever
+                    ? 'bg-gradient-to-r from-rose-950/95 via-amber-950/95 to-cyan-950/95 border-amber-300 shadow-[0_0_55px_rgba(244,63,94,0.8)]'
+                    : 'bg-rose-950/95 border-rose-400 shadow-[0_0_55px_rgba(244,63,94,0.8)]'
           }`}
         >
           <div className={`text-[11px] font-black font-cyber tracking-[0.3em] uppercase flex items-center gap-1.5 ${
-            isGold ? 'text-yellow-300' : (isFever ? 'text-amber-300' : 'text-rose-300')
+            isGold || isBreak ? 'text-yellow-300' : (isFever ? 'text-amber-300' : 'text-rose-300')
           }`}>
-            {isGold ? <Sparkles size={14} /> : isFever ? <Flame size={14} /> : isNemesis ? <Swords size={14} /> : <AlertTriangle size={14} />}
+            {isGold ? <Sparkles size={14} /> : isFever || isBreak ? <Flame size={14} /> : isNemesis || isEliminated ? <Swords size={14} /> : <AlertTriangle size={14} />}
             {banner.code}
-            {isGold ? <Sparkles size={14} /> : isFever ? <Flame size={14} /> : isNemesis ? <Swords size={14} /> : <AlertTriangle size={14} />}
+            {isGold ? <Sparkles size={14} /> : isFever || isBreak ? <Flame size={14} /> : isNemesis || isEliminated ? <Swords size={14} /> : <AlertTriangle size={14} />}
           </div>
 
           <div
             className={`text-2xl sm:text-3xl font-black font-cyber tracking-wider ${
-              isGold ? 'text-yellow-200' : (isFever ? 'text-white' : 'text-white')
+              isEliminated
+                ? 'text-red-300 border-4 border-red-400 px-4 py-1 rounded-xl bg-black/50 animate-stamp-eliminated'
+                : isBreak
+                  ? 'text-amber-200'
+                  : isGold
+                    ? 'text-yellow-200'
+                    : 'text-white'
             }`}
-            style={{ animation: isNemesis || (!isGold && !isFever) ? 'glitch-tear 0.45s ease-in-out 2' : 'text-glow 0.8s ease-in-out infinite' }}
+            style={
+              isEliminated
+                ? undefined
+                : { animation: isNemesis || (!isGold && !isFever && !isBreak) ? 'glitch-tear 0.45s ease-in-out 2' : 'text-glow 0.8s ease-in-out infinite' }
+            }
           >
             {banner.title}
           </div>
@@ -82,7 +104,13 @@ export const ArcadeBanner = ({ banner, onDismiss }) => {
         </div>
 
         {/* Bottom hazard stripe */}
-        <div className={`w-full h-3 ${isGold ? 'warning-stripes-gold' : (isFever ? 'bg-gradient-to-r from-cyan-400 via-rose-500 to-amber-400' : 'warning-stripes')}`} />
+        <div className={`w-full h-3 ${
+          isGold || isBreak
+            ? 'warning-stripes-gold'
+            : isFever
+              ? 'bg-gradient-to-r from-cyan-400 via-rose-500 to-amber-400'
+              : 'warning-stripes'
+        }`} />
       </div>
     </div>
   );

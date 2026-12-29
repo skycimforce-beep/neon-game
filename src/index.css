@@ -234,3 +234,79 @@
     opacity: 0;
   }
 }
+
+@keyframes hit-stop-flash {
+  0% {
+    filter: brightness(1.38) contrast(1.22);
+    transform: scale(1.015);
+  }
+  100% {
+    filter: brightness(1) contrast(1);
+    transform: scale(1);
+  }
+}
+
+@keyframes card-flip-in {
+  0% {
+    transform: perspective(700px) rotateY(90deg) scale(0.86);
+    opacity: 0.2;
+  }
+  60% {
+    transform: perspective(700px) rotateY(-10deg) scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(700px) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes glitch-reveal {
+  0%, 100% {
+    transform: translate(0, 0) scale(1);
+    filter: hue-rotate(0deg) brightness(1);
+  }
+  20% {
+    transform: translate(-5px, 2px) skewX(7deg) scale(1.05);
+    filter: hue-rotate(120deg) brightness(1.9);
+  }
+  45% {
+    transform: translate(5px, -2px) skewX(-8deg) scale(1.08);
+    filter: hue-rotate(-110deg) brightness(2.2);
+  }
+  75% {
+    transform: translate(-3px, -1px) scale(1.04);
+    filter: hue-rotate(180deg) brightness(1.6);
+  }
+}
+
+@keyframes stamp-eliminated {
+  0% {
+    transform: scale(2.8) rotate(-18deg);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(0.92) rotate(-5deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-6deg);
+    opacity: 1;
+  }
+}
+
+.hit-stop-active {
+  animation: hit-stop-flash 0.095s ease-out;
+}
+
+.animate-card-flip {
+  animation: card-flip-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-glitch-reveal {
+  animation: glitch-reveal 0.42s ease-in-out infinite;
+}
+
+.animate-stamp-eliminated {
+  animation: stamp-eliminated 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
