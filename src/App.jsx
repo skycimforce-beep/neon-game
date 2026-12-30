@@ -20,6 +20,14 @@ import { LimitBreakOverlay } from './components/LimitBreakOverlay';
 import { LootBoxModal } from './components/LootBoxModal';
 import { ShopBannerHero } from './components/ShopBannerHero';
 import { TiltCard } from './components/TiltCard';
+import { AudioVisualizer } from './components/AudioVisualizer';
+import { LuckyWheelModal } from './components/LuckyWheelModal';
+import { ForgeModal } from './components/ForgeModal';
+import { ShareCardModal } from './components/ShareCardModal';
+import { LeaderboardModal } from './components/LeaderboardModal';
+import { WantedBoardModal } from './components/WantedBoardModal';
+import { CYBER_RIVAL_GHOSTS } from './data/leaderboardRivals';
+import { UI_THEMES, isThemeUnlocked } from './data/uiThemes';
 import { pickWaveProtocols, SET_THEMES } from './data/protocols';
 import { HIDDEN_ACHIEVEMENTS, evaluateRunAchievements } from './data/achievements';
 import { DAILY_BOUNTY_DEFS, normalizeDailyBounties, rollVictoryLootBox } from './data/dailyBounties';
@@ -32,10 +40,10 @@ import {
   analyzeReadingPassage,
   computeSkillProfile
 } from './utils/learningProgress';
-import { Terminal, Shield, Zap, BookOpen, AlertTriangle, Play, ShoppingCart, Trophy, Coins, Gift, Clock, Heart, FastForward, Pause, RotateCcw, XOctagon, PlayCircle, FileText, Database, CalendarCheck, Settings, History, Plus, Trash2, Hexagon, Sparkles, Star, Info, Backpack, CheckCircle2, Lock, Search, Target, X, Flame, Award, Volume2, VolumeX, Layers, Brain, Eye, Swords, Mail, Smartphone, LogOut, SlidersHorizontal, Cpu, Music, Ticket } from 'lucide-react';
+import { Terminal, Shield, Zap, BookOpen, AlertTriangle, Play, ShoppingCart, Trophy, Coins, Gift, Clock, Heart, FastForward, Pause, RotateCcw, XOctagon, PlayCircle, FileText, Database, CalendarCheck, Settings, History, Plus, Trash2, Hexagon, Sparkles, Star, Info, Backpack, CheckCircle2, Lock, Search, Target, X, Flame, Award, Volume2, VolumeX, Layers, Brain, Eye, Swords, Mail, Smartphone, LogOut, SlidersHorizontal, Cpu, Music, Ticket, Radio, Hammer, Share2, Palette, Download } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
-import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
+import { getFirestore, doc, setDoc, onSnapshot, collection, getDocs, query, limit } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCpXrQh7AktIh4hXaflxQ-gqmQcJzxqCYs",
@@ -70,6 +78,7 @@ const VALID_ENEMY_IDS = new Set([...VOCAB_IDS, ...SORT_IDS, ...TYPE_IDS, ...MCQ_
 const PRACTICE_MODES = [
   { id: 'mixed', label: '綜合闖關', desc: '全題型 3 波挑戰' },
   { id: 'blitz', label: '⚡ 60秒連斬', desc: '答對加秒極限競速' },
+  { id: 'listening', label: '📡 聲波攔截', desc: '聽音辨義・N4 聽力突擊' },
   { id: 'vocab', label: '單字特訓', desc: '讀音＋詞義辨析' },
   { id: 'sort', label: '文法重組', desc: '句子結構排序' },
   { id: 'type', label: '動詞變化', desc: '活用形詠唱輸入' },
@@ -90,7 +99,13 @@ const createDefaultPlayerData = () => ({
   bestAvgSpeed: 0,
   lastAvgSpeed: 0,
   nemesisSlainCount: 0,
-  mistakeCounts: {}
+  mistakeCounts: {},
+  doubleGoldCharges: 0,
+  itemLevels: {},
+  bestBlitzScore: 0,
+  bestMaxCombo: 0,
+  nickname: '',
+  uiTheme: 'auto'
 });
 
 const ACTIVE_ACCOUNT_STORAGE_KEY = 'neon_game_active_account';
@@ -180,6 +195,43 @@ export default function App() {
   useEffect(() => { playerDataRef.current = playerData; }, [playerData]);
 
   const vfxCanvasRef = useRef(null);
+  const appShellRef = useRef(null);
+  const lastTapOriginRef = useRef({ x: 0.5, y: 0.72 });
+  const hitStopTimerRef = useRef(null);
+  const [hitStop, setHitStop] = useState(false);
+
+  const captureTapOrigin = (e) => {
+    try {
+      const shellRect = appShellRef.current?.getBoundingClientRect();
+      if (!shellRect || shellRect.width <= 0 || shellRect.height <= 0) {
+        lastTapOriginRef.current = { x: 0.5, y: 0.72 };
+        return;
+      }
+      const targetRect = e?.currentTarget?.getBoundingClientRect?.();
+      const px = targetRect && targetRect.width > 0
+        ? targetRect.left + targetRect.width / 2
+        : (e?.clientX || shellRect.left + shellRect.width * 0.5);
+      const py = targetRect && targetRect.height > 0
+        ? targetRect.top + targetRect.height / 2
+        : (e?.clientY || shellRect.top + shellRect.height * 0.72);
+      lastTapOriginRef.current = {
+        x: Math.max(0.08, Math.min(0.92, (px - shellRect.left) / shellRect.width)),
+        y: Math.max(0.15, Math.min(0.92, (py - shellRect.top) / shellRect.height))
+      };
+    } catch {
+      lastTapOriginRef.current = { x: 0.5, y: 0.72 };
+    }
+  };
+
+  const triggerHitStop = () => {
+    setHitStop(true);
+    if (hitStopTimerRef.current) clearTimeout(hitStopTimerRef.current);
+    hitStopTimerRef.current = setTimeout(() => {
+      hitStopTimerRef.current = null;
+      setHitStop(false);
+    }, 95);
+  };
+
   const runStatsRef = useRef({
     responseTimes: [],
     flashCount: 0,
@@ -244,6 +296,19 @@ export default function App() {
   const [blitzTimeLeft, setBlitzTimeLeft] = useState(60);
   const [showBounties, setShowBounties] = useState(false);
 
+  // V3 Phase 2: Daily Lucky Wheel, Awakening Forge & Live Companion Stage
+  const [showLuckyWheel, setShowLuckyWheel] = useState(false);
+  const [forgeTargetItem, setForgeTargetItem] = useState(null);
+  const [companionSpeech, setCompanionSpeech] = useState(null);
+  const companionTimerRef = useRef(null);
+
+  // V3 Phase 3: Share Card Poster, Hall of Fame Leaderboard, Nemesis Wanted Board
+  const [shareCardPayload, setShareCardPayload] = useState(null);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [leaderboardEntries, setLeaderboardEntries] = useState(CYBER_RIVAL_GHOSTS);
+  const [isLeaderboardSyncing, setIsLeaderboardSyncing] = useState(false);
+  const [showWantedBoard, setShowWantedBoard] = useState(false);
+
   const clearAnswerTimer = () => {
     if (answerTimerRef.current) {
       clearTimeout(answerTimerRef.current);
@@ -263,6 +328,8 @@ export default function App() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     if (limitTimerRef.current) clearTimeout(limitTimerRef.current);
+    if (hitStopTimerRef.current) clearTimeout(hitStopTimerRef.current);
+    if (companionTimerRef.current) clearTimeout(companionTimerRef.current);
   }, []);
 
   const [shopTab, setShopTab] = useState('gacha');
@@ -547,6 +614,33 @@ export default function App() {
         };
       }
     }
+    if (encounter.type === 'listening') {
+      const listeningMode = Math.random() < 0.5 ? 'meaning' : 'kanji';
+      const usedIds = new Set([encounter.data.id]);
+      const usedVals = new Set([listeningMode === 'meaning' ? encounter.data.usage : stripRuby(encounter.data.ch)]);
+      const distractors = [];
+      for (const v of shuffle(VOCAB_DATA)) {
+        const val = listeningMode === 'meaning' ? v.usage : v.ch;
+        const plainVal = listeningMode === 'meaning' ? v.usage : stripRuby(v.ch);
+        if (!usedIds.has(v.id) && val && !usedVals.has(plainVal)) {
+          usedIds.add(v.id);
+          usedVals.add(plainVal);
+          distractors.push(val);
+          if (distractors.length >= 3) break;
+        }
+      }
+      const correctVal = listeningMode === 'meaning' ? encounter.data.usage : encounter.data.ch;
+      uiState.data = {
+        ...encounter.data,
+        listeningMode,
+        showListeningKana: false,
+        options: shuffle([correctVal, ...distractors])
+      };
+      sfx.playSonarPing();
+      setTimeout(() => {
+        if (tts.isSupported()) tts.speak(encounter.data.ch, 0.9);
+      }, 260);
+    }
     if (encounter.type === 'potion') {
       const indexedOptions = encounter.data.options.map((opt, idx) => ({
         opt,
@@ -630,12 +724,14 @@ export default function App() {
     return shuffle(queue).slice(0, 10).sort((a, b) => a.wave - b.wave);
   };
 
-  const startWaveRun = (modeOverride = null) => {
+  const startWaveRun = (modeOverride = null, customQueue = null) => {
     sfx.init();
     const targetMode = typeof modeOverride === 'string' ? modeOverride : practiceMode;
     let fullQueue;
 
-    if (targetMode === 'mistakes') {
+    if (Array.isArray(customQueue) && customQueue.length > 0) {
+      fullQueue = customQueue;
+    } else if (targetMode === 'mistakes') {
       fullQueue = buildMistakesQueue();
       if (fullQueue.length === 0) {
         if (screen === 'battle') {
@@ -648,6 +744,8 @@ export default function App() {
       const blitzVocab = getUnmastered(VOCAB_DATA, 24).map(q => ({ wave: 1, type: 'vocab', data: q }));
       const blitzMcq = getUnmastered(GRAMMAR_MCQ_DATA, 12).map(q => ({ wave: 1, type: 'mcq', data: q }));
       fullQueue = shuffle([...blitzVocab, ...blitzMcq]);
+    } else if (targetMode === 'listening') {
+      fullQueue = getUnmastered(VOCAB_DATA, 6).map((q, idx) => ({ wave: idx < 2 ? 1 : (idx < 4 ? 2 : 3), type: 'listening', data: q }));
     } else if (targetMode === 'vocab') {
       fullQueue = getUnmastered(VOCAB_DATA, 6).map((q, idx) => ({ wave: idx < 2 ? 1 : (idx < 4 ? 2 : 3), type: 'vocab', data: q }));
     } else if (targetMode === 'sort') {
@@ -754,7 +852,13 @@ export default function App() {
           bestAvgSpeed: localData.bestAvgSpeed || 0,
           lastAvgSpeed: localData.lastAvgSpeed || 0,
           nemesisSlainCount: localData.nemesisSlainCount || 0,
-          mistakeCounts: localData.mistakeCounts || {}
+          mistakeCounts: localData.mistakeCounts || {},
+          doubleGoldCharges: localData.doubleGoldCharges || 0,
+          itemLevels: localData.itemLevels || {},
+          bestBlitzScore: localData.bestBlitzScore || 0,
+          bestMaxCombo: localData.bestMaxCombo || 0,
+          nickname: localData.nickname || '',
+          uiTheme: localData.uiTheme || 'auto'
         };
         playerDataRef.current = mergedLocal;
         setPlayerData(mergedLocal);
@@ -785,6 +889,10 @@ export default function App() {
           Object.keys(mergedMastery).forEach((k) => {
             mergedMastery[k] = Math.max(data.mastery?.[k] || 0, currentLocal.mastery?.[k] || 0);
           });
+          const mergedItemLevels = { ...(data.itemLevels || {}), ...(currentLocal.itemLevels || {}) };
+          Object.keys(mergedItemLevels).forEach((k) => {
+            mergedItemLevels[k] = Math.max(data.itemLevels?.[k] || 0, currentLocal.itemLevels?.[k] || 0);
+          });
           const mergedClaimed = Array.from(new Set([
             ...(data.claimedMilestones || []),
             ...(currentLocal.claimedMilestones || [])
@@ -801,7 +909,13 @@ export default function App() {
             bestAvgSpeed: base.bestAvgSpeed || 0,
             lastAvgSpeed: base.lastAvgSpeed || 0,
             nemesisSlainCount: Math.max(data.nemesisSlainCount || 0, currentLocal.nemesisSlainCount || 0),
-            mistakeCounts: base.mistakeCounts || {}
+            mistakeCounts: base.mistakeCounts || {},
+            doubleGoldCharges: base.doubleGoldCharges || 0,
+            itemLevels: mergedItemLevels,
+            bestBlitzScore: Math.max(data.bestBlitzScore || 0, currentLocal.bestBlitzScore || 0),
+            bestMaxCombo: Math.max(data.bestMaxCombo || 0, currentLocal.bestMaxCombo || 0),
+            nickname: base.nickname || '',
+            uiTheme: base.uiTheme || 'auto'
           };
           playerDataRef.current = merged;
           setPlayerData(merged);
@@ -994,6 +1108,11 @@ export default function App() {
     if (enteredOverload) earnedGold = Math.floor(earnedGold * 0.5);
 
     const latest = playerDataRef.current;
+    let usedDoubleGoldBuff = false;
+    if ((latest.doubleGoldCharges || 0) > 0 && stats.correctCount > 0) {
+      earnedGold *= 2;
+      usedDoubleGoldBuff = true;
+    }
     const avgSpeed = stats.responseTimes.length > 0
       ? stats.responseTimes.reduce((s, v) => s + v, 0) / stats.responseTimes.length
       : 0;
@@ -1029,11 +1148,17 @@ export default function App() {
       flashTotal: curBounties.flashTotal + stats.flashCount
     };
 
+    const nextBestBlitz = isBlitz ? Math.max(latest.bestBlitzScore || 0, stats.correctCount) : (latest.bestBlitzScore || 0);
+    const nextBestCombo = Math.max(latest.bestMaxCombo || 0, stats.maxCombo);
+
     const updatedData = {
       ...latest,
       hp: latest.maxHp || 100,
       gold: (latest.gold || 0) + earnedGold + achGold,
       dataCores: (latest.dataCores || 0) + achCores,
+      doubleGoldCharges: usedDoubleGoldBuff ? Math.max(0, (latest.doubleGoldCharges || 0) - 1) : (latest.doubleGoldCharges || 0),
+      bestBlitzScore: nextBestBlitz,
+      bestMaxCombo: nextBestCombo,
       achievements: mergedAchievements,
       dailyBounties: nextBounties,
       bossKills: (latest.bossKills || 0) + 1,
@@ -1042,8 +1167,30 @@ export default function App() {
     };
     saveGame(updatedData);
 
+    if (usedDoubleGoldBuff) {
+      showToast('⚡ 幸運雙倍護符發動！本場結算金幣 ×2！', 'success');
+    }
+
     const nextRankInfo = computeSkillProfile(updatedData);
     const isRankUp = Boolean(stats.prevRankTitle && nextRankInfo.currentRank.title !== stats.prevRankTitle);
+
+    // Silently sync public summary to Hall of Fame leaderboard (ignores rules/offline failures)
+    if (account?.key && db && user) {
+      const mObj = updatedData.mastery || {};
+      const mCount = Object.entries(mObj).filter(([id, c]) => c >= 3 && VALID_ENEMY_IDS.has(id)).length;
+      const pRate = Math.min(100, Math.floor((mCount / VALID_ENEMY_IDS.size) * 100));
+      setDoc(doc(db, 'leaderboard', `${SAVE_ID}_${account.key}`), {
+        key: account.key,
+        nickname: updatedData.nickname || `駭客-${account.key.slice(-4)}`,
+        rankTitle: nextRankInfo.currentRank.title,
+        rankBadge: nextRankInfo.currentRank.badge,
+        bestBlitzScore: updatedData.bestBlitzScore || 0,
+        bestMaxCombo: updatedData.bestMaxCombo || 0,
+        purificationRate: pRate,
+        xp: nextRankInfo.xp || 0,
+        updatedAt: Date.now()
+      }, { merge: true }).catch(() => {});
+    }
 
     if (newAchievements.length > 0) {
       sfx.playAchievement();
@@ -1195,7 +1342,7 @@ export default function App() {
 
     // Tactical Limit Break battlefield effect: eliminate ALL wrong choices or decode heavy hints!
     const type = combatUI.type;
-    if (type === 'vocab' || type === 'mcq' || type === 'reading' || type === 'potion') {
+    if (type === 'vocab' || type === 'listening' || type === 'mcq' || type === 'reading' || type === 'potion') {
       let options = [];
       let correctIdx = -1;
       if (type === 'vocab') {
@@ -1203,6 +1350,11 @@ export default function App() {
         const expected = combatUI.data.vocabMode === 'meaning' ? combatUI.data.usage : combatUI.data.answers?.[0];
         correctIdx = options.findIndex(o => o === expected);
         if (tts.isSupported()) tts.speak(combatUI.data.ch);
+      } else if (type === 'listening') {
+        options = combatUI.data.options || [];
+        const expected = combatUI.data.listeningMode === 'meaning' ? combatUI.data.usage : combatUI.data.ch;
+        correctIdx = options.findIndex(o => o === expected);
+        if (tts.isSupported()) tts.speak(combatUI.data.ch, 0.85);
       } else if (type === 'mcq' || type === 'potion') {
         options = combatUI.data.options || [];
         correctIdx = combatUI.data.correct;
@@ -1364,12 +1516,16 @@ export default function App() {
     if (scanCharges <= 0 || isAnsweringRef.current || feedback.show || isPaused || !combatUI.data) return;
 
     const type = combatUI.type;
-    if (type === 'vocab' || type === 'mcq' || type === 'reading' || type === 'potion') {
+    if (type === 'vocab' || type === 'listening' || type === 'mcq' || type === 'reading' || type === 'potion') {
       let options = [];
       let correctIdx = -1;
       if (type === 'vocab') {
         options = combatUI.data.options || [];
         const expected = combatUI.data.vocabMode === 'meaning' ? combatUI.data.usage : combatUI.data.answers?.[0];
+        correctIdx = options.findIndex(o => o === expected);
+      } else if (type === 'listening') {
+        options = combatUI.data.options || [];
+        const expected = combatUI.data.listeningMode === 'meaning' ? combatUI.data.usage : combatUI.data.ch;
         correctIdx = options.findIndex(o => o === expected);
       } else if (type === 'mcq' || type === 'potion') {
         options = combatUI.data.options || [];
@@ -1424,7 +1580,7 @@ export default function App() {
 
   const getEncounterLabel = (type, data) => {
     if (!data) return '';
-    if (type === 'vocab') return data.ch;
+    if (type === 'vocab' || type === 'listening') return data.ch;
     if (type === 'sort') return `${data.context} ${data.example || ''}`.trim();
     if (type === 'type') return `${data.base} → ${data.correct}`;
     if (type === 'mcq') return data.options?.[data.correct] || data.question;
@@ -1581,6 +1737,21 @@ export default function App() {
           setBlitzTimeLeft(t => Math.min(60, t + 2));
         }
 
+        // Listening Intercept bonus gold!
+        if (combatUI.type === 'listening') {
+          questionGold += 15;
+          runStatsRef.current.bonusGold += 15;
+        }
+
+        // Awakened equipment cosmetic bonus (+5% gold per forge star)
+        const activeForgeLv = Math.max(
+          pData.itemLevels?.[equippedVFX?.id] || 0,
+          pData.itemLevels?.[equippedSkin?.id] || 0
+        );
+        if (activeForgeLv > 0) {
+          questionGold = Math.round(questionGold * (1 + activeForgeLv * 0.05));
+        }
+
         // Golden Glitch Jackpot!
         if (combatUI.isGolden) {
           questionGold += 80;
@@ -1625,6 +1796,11 @@ export default function App() {
           pData.mistakeCounts[qId] = 0;
         }
 
+        if (waveState.mode === 'nemesis_duel') {
+          questionGold += 30;
+          runStatsRef.current.bonusGold += 30;
+        }
+
         if (waveState.mode === 'mistakes') {
           const prevLen = (pData.mistakes || []).length;
           pData.mistakes = (pData.mistakes || []).filter(m => m.id !== qId && m.q !== mistakeInfo?.q);
@@ -1639,8 +1815,12 @@ export default function App() {
         runStatsRef.current.battleGold += questionGold;
       }
 
-      // Dynamic Sound Engine 2.0 + Canvas 2D Particle VFX + Haptics!
+      // Dynamic Sound Engine 2.0 + Canvas 2D Particle VFX + Beams + Hit-Stop + Haptics!
       const isBigHit = Boolean(isFlashRead || luckyBonus || combatUI.isGolden || defeatedNemesis || isFeverNow || limitBuffTurns > 0);
+      const equippedForgeLevel = Math.max(
+        pData.itemLevels?.[equippedVFX?.id] || 0,
+        pData.itemLevels?.[equippedSkin?.id] || 0
+      );
       if (combatUI.type === 'potion') {
         sfx.playHeal();
         sfx.haptic(15);
@@ -1649,6 +1829,18 @@ export default function App() {
         triggerImpactFlash('emerald');
         vfxCanvasRef.current?.triggerHeal(0.5, 0.28);
       } else {
+        const origin = lastTapOriginRef.current || { x: 0.5, y: 0.72 };
+        sfx.playLaserShot(isBigHit);
+        vfxCanvasRef.current?.triggerBeam({
+          fromX: origin.x,
+          fromY: origin.y,
+          toX: 0.5,
+          toY: 0.25,
+          style: equippedVFX?.id || 'default',
+          isCrit: isBigHit,
+          isGolden: Boolean(combatUI.isGolden),
+          forgeLevel: equippedForgeLevel
+        });
         sfx.playHit(newCombo, isBigHit, isFeverNow);
         sfx.haptic(isBigHit ? [20, 15, 25] : 12);
         setTimeout(() => sfx.playShatter(), 110);
@@ -1657,7 +1849,10 @@ export default function App() {
         const prefix = combatUI.isGolden ? '💎 ' : (isFlashRead || luckyBonus || isFeverNow ? '⚡ ' : '');
         const blitzTag = waveState.mode === 'blitz' ? ' (+2s)' : '';
         triggerDamageNumber(`${prefix}+${questionGold} G${blitzTag}`, isBigHit || questionGold >= 20);
-        if (isBigHit || waveState.currentWave === 3) triggerScreenShake();
+        if (isBigHit || waveState.currentWave === 3) {
+          triggerScreenShake();
+          triggerHitStop();
+        }
         triggerImpactFlash(combatUI.isGolden || isFlashRead ? 'gold' : 'white');
 
         vfxCanvasRef.current?.triggerAttack({
@@ -1666,8 +1861,24 @@ export default function App() {
           isFever: isFeverNow,
           isGolden: Boolean(combatUI.isGolden),
           x: 0.5,
-          y: 0.27
+          y: 0.27,
+          forgeLevel: equippedForgeLevel
         });
+
+        if (waveState.currentWave === 3 && combatUI.type !== 'reading') {
+          vfxCanvasRef.current?.triggerArmorBreak({ x: 0.5, y: 0.25, isFullBreak: true });
+          sfx.playArmorBreak(true);
+        }
+
+        if (waveState.mode === 'nemesis_duel') {
+          sfx.playWantedStamp();
+          triggerArcadeBanner({
+            kind: 'eliminated',
+            code: 'BOUNTY COLLECTED // +60G',
+            title: 'ELIMINATED',
+            subtitle: '☠️ 宿敵通緝目標已處決！'
+          }, 1450);
+        }
 
         if (combatUI.isGolden) {
           vfxCanvasRef.current?.triggerCoinRain(34);
@@ -1835,8 +2046,9 @@ export default function App() {
     handleNext(playerDataRef.current.hp, shouldRequeue);
   };
 
-  const handleVocabClick = (opt) => {
+  const handleVocabClick = (opt, e = null) => {
     if (!combatUI.data || isBattleScrollGuarded()) return;
+    captureTapOrigin(e);
     const isMeaningMode = combatUI.data.vocabMode === 'meaning';
     const expected = isMeaningMode ? combatUI.data.usage : combatUI.data.answers[0];
     const correctDisplay = isMeaningMode ? `${combatUI.data.answers[0]}（${combatUI.data.usage}）` : combatUI.data.answers[0];
@@ -1844,6 +2056,20 @@ export default function App() {
       q: combatUI.data.ch,
       a: correctDisplay,
       exp: combatUI.data.usage,
+      example: combatUI.data.example,
+      exampleZh: combatUI.data.exampleZh
+    });
+  };
+  const handleListeningClick = (opt, e = null) => {
+    if (!combatUI.data || isBattleScrollGuarded()) return;
+    captureTapOrigin(e);
+    const isMeaningMode = combatUI.data.listeningMode === 'meaning';
+    const expected = isMeaningMode ? combatUI.data.usage : combatUI.data.ch;
+    const correctDisplay = `${combatUI.data.ch}（${combatUI.data.usage}）`;
+    processAnswer(opt === expected, 0, {
+      q: `📡 聲波攔截：${combatUI.data.ch}`,
+      a: correctDisplay,
+      exp: `${combatUI.data.usage}（🎧 聽力攔截賞金 +15G）`,
       example: combatUI.data.example,
       exampleZh: combatUI.data.exampleZh
     });
@@ -1899,8 +2125,9 @@ export default function App() {
     });
     processAnswer(isCorrect, 0, { q: combatUI.data.prompt, a: correctLabel, exp: combatUI.data.translation, example: combatUI.data.example, exampleZh: combatUI.data.exampleZh });
   };
-  const handlePotionClick = (idx) => {
+  const handlePotionClick = (idx, e = null) => {
     if (!combatUI.data || isBattleScrollGuarded()) return;
+    captureTapOrigin(e);
     const correctOpt = combatUI.data.options[combatUI.data.correct];
     const fullSentence = combatUI.data.context.includes('___')
       ? combatUI.data.context.replace('___', correctOpt)
@@ -1913,13 +2140,15 @@ export default function App() {
       exampleZh: combatUI.data.translation
     });
   };
-  const handleMcqClick = (idx) => {
+  const handleMcqClick = (idx, e = null) => {
     if (!combatUI.data || isBattleScrollGuarded()) return;
+    captureTapOrigin(e);
     processAnswer(idx === combatUI.data.correct, 0, { q: combatUI.data.question, a: combatUI.data.options[combatUI.data.correct], exp: combatUI.data.explanation, example: combatUI.data.example, exampleZh: combatUI.data.exampleZh });
   };
 
-  const handleReadingClick = (idx) => {
+  const handleReadingClick = (idx, e = null) => {
     if(!combatUI.data || !combatUI.data.questions || isAnsweringRef.current || isBattleScrollGuarded()) return;
+    captureTapOrigin(e);
     const qData = combatUI.data.questions[combatUI.readingStep];
 
     const optionsText = qData.optionTranslations && qData.optionTranslations.length > 0
@@ -1939,17 +2168,51 @@ export default function App() {
     if (idx === qData.correct) {
       if (combatUI.readingStep < combatUI.data.questions.length - 1) {
         const nextC = combo + 1;
+        const isBreakingLastArmor = combatUI.readingStep === combatUI.data.questions.length - 2;
+        const origin = lastTapOriginRef.current || { x: 0.5, y: 0.72 };
+        const forgeLv = Math.max(
+          playerDataRef.current.itemLevels?.[equippedVFX?.id] || 0,
+          playerDataRef.current.itemLevels?.[equippedSkin?.id] || 0
+        );
         setCombo(nextC);
         if (nextC > runStatsRef.current.maxCombo) runStatsRef.current.maxCombo = nextC;
-        sfx.playHit(nextC, nextC >= 5, nextC >= 5);
+        sfx.playLaserShot(isBreakingLastArmor || nextC >= 5);
+        vfxCanvasRef.current?.triggerBeam({
+          fromX: origin.x,
+          fromY: origin.y,
+          toX: 0.5,
+          toY: 0.22,
+          style: equippedVFX?.id || 'default',
+          isCrit: isBreakingLastArmor || nextC >= 5,
+          isBreak: isBreakingLastArmor,
+          forgeLevel: forgeLv
+        });
+        sfx.playArmorBreak(isBreakingLastArmor);
+        vfxCanvasRef.current?.triggerArmorBreak({ x: 0.5, y: 0.22, isFullBreak: isBreakingLastArmor });
         vfxCanvasRef.current?.triggerAttack({
           style: equippedVFX?.id || 'default',
-          isCrit: nextC >= 5,
+          isCrit: isBreakingLastArmor || nextC >= 5,
           isFever: nextC >= 5,
           x: 0.5,
-          y: 0.22
+          y: 0.22,
+          forgeLevel: forgeLv
         });
-        triggerImpactFlash('white');
+        triggerHitStop();
+        triggerScreenShake();
+        triggerImpactFlash(isBreakingLastArmor ? 'gold' : 'white');
+        if (isBreakingLastArmor) {
+          const updated = { ...playerDataRef.current, gold: (playerDataRef.current.gold || 0) + 40 };
+          runStatsRef.current.battleGold += 40;
+          runStatsRef.current.bonusGold += 40;
+          saveGame(updated);
+          triggerArcadeBanner({
+            kind: 'break',
+            code: 'SHIELD SHATTERED // +40G',
+            title: '💥 ARMOR BREAK!!',
+            subtitle: '霸主護甲全破！最後一擊直擊核心！'
+          }, 1350);
+          vfxCanvasRef.current?.triggerCoinRain(16);
+        }
         setEliminatedOptions([]);
         setCombatUI(prev => ({ ...prev, readingStep: prev.readingStep + 1 }));
         triggerFx('slash');
@@ -1994,33 +2257,208 @@ export default function App() {
     sfx.init();
     const today = getLocalDateString();
     if (playerData.lastLoginDate === today) return;
+    setShowLuckyWheel(true);
+  };
+
+  const handleLuckyWheelClaim = (segment) => {
+    setShowLuckyWheel(false);
+    if (!segment) return;
+    const latest = playerDataRef.current;
+    const today = getLocalDateString();
+    if (latest.lastLoginDate === today) return;
     let nextStreak = 1;
-    let message = "系統首次連線！";
-    if (playerData.lastLoginDate) {
+    let message = '系統首次連線！';
+    if (latest.lastLoginDate) {
       const [tY, tM, tD] = today.split('-').map(Number);
-      const [lY, lM, lD] = playerData.lastLoginDate.split('-').map(Number);
+      const [lY, lM, lD] = latest.lastLoginDate.split('-').map(Number);
       const diffDays = Math.round((new Date(tY, tM - 1, tD) - new Date(lY, lM - 1, lD)) / (1000 * 60 * 60 * 24));
       if (diffDays === 1) {
-        nextStreak = (playerData.loginStreak || 0) + 1;
+        nextStreak = (latest.loginStreak || 0) + 1;
         message = `連續簽到第 ${nextStreak} 天！`;
       } else if (diffDays >= 2) {
         nextStreak = 1;
-        message = "歡迎回歸連線！連勝重新起算";
-      } else return;
+        message = '歡迎回歸連線！連勝重新起算';
+      }
     }
-    const streakGold = 200 + Math.min(nextStreak - 1, 5) * 20;
-    const bonusCore = nextStreak > 0 && nextStreak % 3 === 0 ? 1 : 0;
-    sfx.playRareChime(bonusCore > 0);
-    vfxCanvasRef.current?.triggerCoinRain(20);
+    const streakBonusGold = Math.min(nextStreak - 1, 5) * 20;
+    const streakBonusCore = nextStreak > 0 && nextStreak % 3 === 0 ? 1 : 0;
+    const totalGold = (segment.gold || 0) + streakBonusGold;
+    const totalCores = (segment.cores || 0) + streakBonusCore;
+    const totalTickets = segment.tickets || 0;
+    const totalDoubleGold = segment.doubleGold || 0;
+
+    vfxCanvasRef.current?.triggerCelebration(segment.tier === 'ur' ? 'UR' : 'SSR');
+    vfxCanvasRef.current?.triggerCoinRain(segment.tier === 'ur' || segment.tier === 'ssr' ? 32 : 22);
+    triggerImpactFlash('gold');
+
     saveGame({
-      ...playerData,
+      ...latest,
       lastLoginDate: today,
       loginStreak: nextStreak,
-      gold: (playerData.gold || 0) + streakGold,
-      dataCores: (playerData.dataCores || 0) + bonusCore
+      gold: (latest.gold || 0) + totalGold,
+      dataCores: (latest.dataCores || 0) + totalCores,
+      gachaTickets: (latest.gachaTickets || 0) + totalTickets,
+      doubleGoldCharges: (latest.doubleGoldCharges || 0) + totalDoubleGold
     });
-    const coreText = bonusCore > 0 ? ` + ${bonusCore} 資料核心` : '';
-    showToast(`${message} 💰獲得 ${streakGold} G${coreText}！`, "success");
+    const extras = [];
+    if (totalGold > 0) extras.push(`+${totalGold}G`);
+    if (totalCores > 0) extras.push(`+${totalCores}核心`);
+    if (totalTickets > 0) extras.push(`+${totalTickets}單抽券`);
+    if (totalDoubleGold > 0) extras.push(`+${totalDoubleGold}雙倍護符`);
+    showToast(`🎡 ${message} 轉盤獲得 ${extras.join(' / ')}！`, 'success');
+  };
+
+  const handleCompanionTap = () => {
+    sfx.init();
+    const forgeLv = Math.max(
+      playerDataRef.current.itemLevels?.[equippedVFX?.id] || 0,
+      playerDataRef.current.itemLevels?.[equippedSkin?.id] || 0
+    );
+    sfx.playHit(Math.min(8, 3 + forgeLv), forgeLv >= 3, forgeLv >= 5);
+    sfx.haptic(15);
+    vfxCanvasRef.current?.triggerAttack({
+      style: equippedVFX?.id || 'default',
+      isCrit: forgeLv >= 2,
+      isFever: forgeLv >= 5,
+      x: 0.5,
+      y: 0.42,
+      forgeLevel: forgeLv
+    });
+    const fallbackLines = [
+      '「システム正常！今日も N4 を完全解読しよう！」',
+      '「準備好了嗎？點擊出擊開始連斬！」',
+      '「聽說 60 秒極限連斬可以狂賺金幣喔！」',
+      '「試著蒐集同系列 3 件套裝啟動領域展開吧！」'
+    ];
+    const line = equippedSkin?.battleQuip || fallbackLines[Math.floor(Math.random() * fallbackLines.length)];
+    setCompanionSpeech(line);
+    if (companionTimerRef.current) clearTimeout(companionTimerRef.current);
+    companionTimerRef.current = setTimeout(() => {
+      companionTimerRef.current = null;
+      setCompanionSpeech(null);
+    }, 2800);
+  };
+
+  const handleForgeItem = (item, nextLevel, cost) => {
+    if (!item) return;
+    const latest = playerDataRef.current;
+    if ((latest.dataCores || 0) < cost) {
+      return showToast(`資料核心不足！需要 ${cost} 核心`, 'error');
+    }
+    const nextLevels = { ...(latest.itemLevels || {}), [item.id]: nextLevel };
+    saveGame({
+      ...latest,
+      dataCores: (latest.dataCores || 0) - cost,
+      itemLevels: nextLevels
+    });
+    setForgeTargetItem(null);
+    vfxCanvasRef.current?.triggerCelebration(nextLevel >= 5 ? 'UR' : 'SSR');
+    vfxCanvasRef.current?.triggerCoinRain(nextLevel >= 5 ? 30 : 14);
+    triggerImpactFlash('gold');
+    showToast(`⚒️ 覺醒鍛造成功！【${item.item}】提升至 ★${nextLevel}！`, 'success');
+  };
+
+  const buildCurrentLeaderboardEntry = (pData = playerDataRef.current) => {
+    const prof = computeSkillProfile(pData);
+    const mObj = pData.mastery || {};
+    const mCnt = Object.entries(mObj).filter(([id, c]) => c >= 3 && VALID_ENEMY_IDS.has(id)).length;
+    const pRate = Math.min(100, Math.floor((mCnt / VALID_ENEMY_IDS.size) * 100));
+    const fallbackName = account?.key ? `駭客-${account.key.slice(-4)}` : '本機駭客';
+    return {
+      key: account?.key || 'local_player',
+      nickname: pData.nickname || fallbackName,
+      rankBadge: prof.currentRank.badge,
+      rankTitle: prof.currentRank.title,
+      bestBlitzScore: pData.bestBlitzScore || 0,
+      bestMaxCombo: pData.bestMaxCombo || 0,
+      purificationRate: pRate,
+      xp: prof.xp || 0,
+      isGhost: false
+    };
+  };
+
+  const handleOpenLeaderboard = async () => {
+    setShowLeaderboard(true);
+    const myEntry = buildCurrentLeaderboardEntry();
+    const mergedMap = new Map();
+    CYBER_RIVAL_GHOSTS.forEach((g) => mergedMap.set(g.key, g));
+    mergedMap.set(myEntry.key, myEntry);
+    setLeaderboardEntries(Array.from(mergedMap.values()));
+
+    if (!db || !user) return;
+    setIsLeaderboardSyncing(true);
+    try {
+      const q = query(collection(db, 'leaderboard'), limit(30));
+      const snap = await getDocs(q);
+      snap.forEach((d) => {
+        const row = d.data();
+        if (row && row.key) {
+          mergedMap.set(row.key, { ...row, isGhost: false });
+        }
+      });
+      mergedMap.set(myEntry.key, myEntry);
+      setLeaderboardEntries(Array.from(mergedMap.values()));
+    } catch { /* silent fallback to ghosts + local entry if rules block reads */ }
+    setIsLeaderboardSyncing(false);
+  };
+
+  const handleSaveNickname = (cleanName) => {
+    const updated = { ...playerDataRef.current, nickname: cleanName };
+    saveGame(updated);
+    const myEntry = buildCurrentLeaderboardEntry(updated);
+    setLeaderboardEntries((prev) => {
+      const map = new Map(prev.map((e) => [e.key, e]));
+      map.set(myEntry.key, myEntry);
+      return Array.from(map.values());
+    });
+    if (account?.key && db && user) {
+      setDoc(doc(db, 'leaderboard', `${SAVE_ID}_${account.key}`), {
+        ...myEntry,
+        updatedAt: Date.now()
+      }, { merge: true }).catch(() => {});
+    }
+    showToast(`已更新公開代號為「${cleanName}」！`, 'success');
+  };
+
+  const getWantedNemesisList = () => {
+    const mObj = playerDataRef.current.mastery || {};
+    const counts = playerDataRef.current.mistakeCounts || {};
+    const list = [];
+    Object.entries(counts).forEach(([id, failCount]) => {
+      if (failCount < 2 || (mObj[id] || 0) > 0) return;
+      let type = null;
+      let item = null;
+      if (VOCAB_IDS.has(id)) { type = 'vocab'; item = VOCAB_DATA.find((x) => x.id === id); }
+      else if (SORT_IDS.has(id)) { type = 'sort'; item = GRAMMAR_SORT_DATA.find((x) => x.id === id); }
+      else if (TYPE_IDS.has(id)) { type = 'type'; item = GRAMMAR_TYPE_DATA.find((x) => x.id === id); }
+      else if (MCQ_IDS.has(id)) { type = 'mcq'; item = GRAMMAR_MCQ_DATA.find((x) => x.id === id); }
+      else if (READING_IDS.has(id)) { type = 'reading'; item = READING_DATA.find((x) => x.id === id); }
+      if (type && item) {
+        list.push({
+          id,
+          type,
+          data: item,
+          failCount,
+          label: getEncounterLabel(type, item)
+        });
+      }
+    });
+    return list.sort((a, b) => b.failCount - a.failCount);
+  };
+
+  const handleStartNemesisDuel = (target) => {
+    if (!target) return;
+    setShowWantedBoard(false);
+    sfx.playWarning();
+    startWaveRun('nemesis_duel', [{ wave: 3, type: target.type, data: target.data }]);
+  };
+
+  const handleSelectUiTheme = (themeId) => {
+    const updated = { ...playerDataRef.current, uiTheme: themeId };
+    saveGame(updated);
+    sfx.playSelect();
+    const label = themeId === 'auto' ? '自動跟隨套裝' : (UI_THEMES.find((t) => t.id === themeId)?.name || '青藍駭客');
+    showToast(`🎨 全域介面主題已切換為【${label}】！`, 'success');
   };
 
   // ==========================================
@@ -2325,22 +2763,30 @@ export default function App() {
   const isBossBattle = screen === 'battle' && waveState.currentWave === 3 && combatUI.type !== 'potion';
   const isFeverActive = screen === 'battle' && combo >= 5;
   const activeSetTheme = (activeSetBonus && SET_THEMES[activeSetBonus.key]) || (equippedVFX?.set && SET_THEMES[equippedVFX.set]) || null;
+  const selectedUiThemeObj = playerData.uiTheme && playerData.uiTheme !== 'auto'
+    ? UI_THEMES.find((t) => t.id === playerData.uiTheme && isThemeUnlocked(t, playerData))
+    : null;
+  const resolvedShellBorder = selectedUiThemeObj?.border || (activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50');
+  const resolvedHeaderBorder = selectedUiThemeObj?.headerBorder || 'border-cyan-800/80';
+  const resolvedShareThemeKey = selectedUiThemeObj?.shareKey || (activeSetBonus?.key === 'sakura' ? 'sakura' : (activeSetBonus?.key === 'mythic' ? 'void' : 'default'));
 
   const ambientThemeKey = isFeverActive
     ? 'fever'
     : (isNemesisBattle || isBossBattle)
       ? 'boss'
-      : (activeSetTheme ? activeSetTheme.ambient : 'default');
+      : (selectedUiThemeObj ? selectedUiThemeObj.ambient : (activeSetTheme ? activeSetTheme.ambient : 'default'));
 
   const ambientGlowStyle = isFeverActive
     ? 'radial-gradient(circle at 50% 28%, rgba(251, 191, 36, 0.28) 0%, rgba(244, 63, 94, 0.16) 45%, transparent 78%)'
     : isNemesisBattle || isBossBattle
       ? 'radial-gradient(circle at 50% 30%, rgba(244, 63, 94, 0.26) 0%, rgba(153, 27, 27, 0.1) 45%, transparent 75%)'
-      : (activeSetTheme
-        ? activeSetTheme.glow
-        : (screen === 'battle' && combo >= 3
-          ? 'radial-gradient(circle at 50% 30%, rgba(251, 191, 36, 0.2) 0%, rgba(245, 158, 11, 0.06) 45%, transparent 75%)'
-          : 'radial-gradient(circle at 50% 28%, rgba(6, 182, 212, 0.18) 0%, rgba(16, 185, 129, 0.05) 45%, transparent 75%)'));
+      : (selectedUiThemeObj
+        ? selectedUiThemeObj.glow
+        : (activeSetTheme
+          ? activeSetTheme.glow
+          : (screen === 'battle' && combo >= 3
+            ? 'radial-gradient(circle at 50% 30%, rgba(251, 191, 36, 0.2) 0%, rgba(245, 158, 11, 0.06) 45%, transparent 75%)'
+            : 'radial-gradient(circle at 50% 28%, rgba(6, 182, 212, 0.18) 0%, rgba(16, 185, 129, 0.05) 45%, transparent 75%)')));
 
   const handleGachaChargeTap = (boost, rarity) => {
     sfx.playGachaTap(boost);
@@ -2349,7 +2795,7 @@ export default function App() {
   };
 
   return (
-    <div className={`h-[100dvh] max-h-[100dvh] w-full bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${activeSetTheme ? activeSetTheme.border : 'border-cyan-900/50'} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''}`}>
+    <div ref={appShellRef} className={`h-[100dvh] max-h-[100dvh] w-full bg-gray-950 text-cyan-50 flex flex-col md:max-w-md md:mx-auto border-x ${resolvedShellBorder} relative shadow-2xl overflow-hidden ${screenShake ? 'animate-[camera-shake_0.3s_ease-in-out]' : ''} ${hitStop ? 'hit-stop-active' : ''}`}>
 
       {/* Cyber Atmosphere Layers */}
       <div className={`absolute inset-0 pointer-events-none z-0 ${isFeverActive ? 'cyber-grid-fever' : 'cyber-grid-bg'}`} />
@@ -2451,13 +2897,79 @@ export default function App() {
         closeGacha={closeGacha}
         skipGacha={skipGacha}
         onChargeTap={handleGachaChargeTap}
+        onCardFlipReveal={(rarity, wasFakeout) => {
+          vfxCanvasRef.current?.triggerCelebration(rarity);
+          if (wasFakeout) {
+            triggerScreenShake();
+            triggerImpactFlash('gold');
+          }
+        }}
+      />
+
+      {/* --- 每日霓虹幸運輪盤 --- */}
+      <LuckyWheelModal
+        isOpen={showLuckyWheel}
+        streak={playerData.loginStreak || 0}
+        onClose={() => setShowLuckyWheel(false)}
+        onSpinComplete={handleLuckyWheelClaim}
+      />
+
+      {/* --- 超頻覺醒鍛造台 --- */}
+      <ForgeModal
+        item={forgeTargetItem}
+        currentLevel={forgeTargetItem ? (playerData.itemLevels?.[forgeTargetItem.id] || 0) : 0}
+        dataCores={playerData.dataCores || 0}
+        onForge={handleForgeItem}
+        onClose={() => setForgeTargetItem(null)}
+      />
+
+      {/* --- 賽博戰績海報預覽 --- */}
+      <ShareCardModal
+        isOpen={Boolean(shareCardPayload)}
+        cardPayload={shareCardPayload}
+        onClose={() => setShareCardPayload(null)}
+        onNotify={showToast}
+      />
+
+      {/* --- 駭客殿堂排行榜 --- */}
+      <LeaderboardModal
+        isOpen={showLeaderboard}
+        onClose={() => setShowLeaderboard(false)}
+        entries={leaderboardEntries}
+        currentAccountKey={account?.key || 'local_player'}
+        currentNickname={playerData.nickname || (account?.key ? `駭客-${account.key.slice(-4)}` : '本機駭客')}
+        onSaveNickname={handleSaveNickname}
+        isSyncing={isLeaderboardSyncing}
+      />
+
+      {/* --- 宿敵通緝令牆 --- */}
+      <WantedBoardModal
+        isOpen={showWantedBoard}
+        onClose={() => setShowWantedBoard(false)}
+        wantedList={getWantedNemesisList()}
+        nemesisSlainCount={playerData.nemesisSlainCount || 0}
+        onStartDuel={handleStartNemesisDuel}
       />
 
       {/* --- 戰後大腦語譯戰報 --- */}
-      <BattleReportModal report={battleReport} onClose={() => setBattleReport(null)} />
+      <BattleReportModal
+        report={battleReport}
+        onClose={() => setBattleReport(null)}
+        onShareCard={(rep) => {
+          setShareCardPayload({
+            mode: 'report',
+            playerName: playerData.nickname || (account?.key ? `駭客-${account.key.slice(-4)}` : '本機駭客'),
+            rankInfo: rep?.rankInfo || computeSkillProfile(playerData),
+            report: rep,
+            playerData,
+            purificationRate,
+            themeKey: resolvedShareThemeKey
+          });
+        }}
+      />
 
       {/* --- Header --- */}
-      <header className="bg-gray-900/90 backdrop-blur-md p-4 border-b border-cyan-800/80 flex flex-col gap-2 z-10 shrink-0">
+      <header className={`bg-gray-900/90 backdrop-blur-md p-4 border-b ${resolvedHeaderBorder} flex flex-col gap-2 z-10 shrink-0 transition-colors`}>
         <div className="flex justify-between items-center text-sm gap-2">
           <div className="flex flex-col min-w-0">
             <span className="text-cyan-400 font-black font-cyber tracking-wider flex items-center gap-1.5"><Terminal size={16}/> N4 語譯駭客</span>
@@ -2530,23 +3042,32 @@ export default function App() {
           <div className="flex-1 flex flex-col p-4 gap-3 justify-between relative">
             {/* 頂部精簡狀態列：淨化進度 + 每日簽到 + 每日懸賞 */}
             <div className="bg-gray-900/75 backdrop-blur-sm p-3 rounded-2xl border border-cyan-900/60 flex flex-col gap-2 shadow-inner">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-xs font-black text-cyan-400 flex items-center gap-1">
-                    <Target size={14} /> 世界淨化 {purificationRate}%
-                  </span>
-                  <span className="text-[10px] text-gray-500 font-bold">({masteredCount}/{TOTAL_ENEMIES})</span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-black text-cyan-400 flex items-center gap-1 whitespace-nowrap">
+                      <Target size={14} className="shrink-0" /> 世界淨化 {purificationRate}%
+                    </span>
+                    <span className="text-[10px] text-gray-500 font-bold whitespace-nowrap">({masteredCount}/{TOTAL_ENEMIES})</span>
+                  </div>
                   <button
                     onClick={() => setShowDetailedProgress(!showDetailedProgress)}
-                    className="text-[10px] text-cyan-400 hover:text-cyan-200 font-bold underline"
+                    className="text-[10px] text-cyan-400 hover:text-cyan-200 font-bold underline shrink-0"
                   >
                     {showDetailedProgress ? '收合' : '詳情'}
                   </button>
+                </div>
+                <div className="flex items-center gap-1.5 justify-end flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleOpenLeaderboard}
+                    className="px-2.5 py-1 rounded-full text-[10px] font-black flex items-center gap-1 border bg-gray-800 text-amber-300 border-amber-600/60 hover:bg-gray-700 active:scale-95 transition-transform whitespace-nowrap"
+                  >
+                    🏆 排行
+                  </button>
                   <button
                     onClick={() => setShowBounties(!showBounties)}
-                    className={`px-2 py-1 rounded-full text-[10px] font-black flex items-center gap-1 border transition-all ${
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-black flex items-center gap-1 border transition-all whitespace-nowrap ${
                       claimableBounties > 0
                         ? 'bg-amber-500 text-black border-amber-300 animate-pulse shadow-[0_0_12px_rgba(251,191,36,0.65)]'
                         : 'bg-gray-800 text-amber-300 border-amber-700/60 hover:bg-gray-700'
@@ -2557,14 +3078,14 @@ export default function App() {
                   <button
                     onClick={handleDailyCheckIn}
                     disabled={checkedInToday}
-                    className={`px-2.5 py-1 rounded-full text-[10px] font-black flex items-center gap-1 transition-all ${
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-black flex items-center gap-1 transition-all whitespace-nowrap ${
                       checkedInToday
                         ? 'bg-gray-800 text-gray-400 border border-gray-700'
                         : 'bg-emerald-600/80 hover:bg-emerald-500 text-white border border-emerald-400 animate-pulse'
                     }`}
                   >
                     <CalendarCheck size={11} />
-                    {checkedInToday ? '已簽到' : '簽到 +200G'}
+                    {checkedInToday ? '已簽到' : '🎡 轉盤簽到'}
                   </button>
                 </div>
               </div>
@@ -2626,21 +3147,70 @@ export default function App() {
               )}
             </div>
 
-            {/* 中央 Hero 主視覺舞台：神經核心與階級徽章 */}
-            <div className="flex-1 flex flex-col items-center justify-center py-2 relative min-h-[190px]">
-              {/* Rotating Holographic Neural Core */}
-              <div className="relative flex items-center justify-center w-40 h-40">
-                <div className={`absolute inset-0 rounded-full border border-dashed ${activeSetTheme ? activeSetTheme.ring1 : 'border-cyan-500/40'}`} style={{ animation: 'ring-spin-right 22s linear infinite' }} />
-                <div className={`absolute inset-3 rounded-full border-2 border-dotted ${activeSetTheme ? activeSetTheme.ring2 : 'border-emerald-400/35'}`} style={{ animation: 'ring-spin-left 15s linear infinite' }} />
-                <div className={`absolute inset-6 rounded-full bg-gradient-to-br from-cyan-950/90 via-gray-900 to-blue-950/90 border ${activeSetTheme ? activeSetTheme.border : 'border-cyan-500/60'} shadow-[0_0_35px_rgba(6,182,212,0.3)] flex flex-col items-center justify-center text-center p-2`}>
-                  <span className="text-3xl leading-none mb-1 drop-shadow-[0_0_12px_rgba(255,255,255,0.4)]">{skillProfile.currentRank.badge}</span>
-                  <span className="text-[11px] font-black text-cyan-200 leading-tight">{skillProfile.currentRank.title}</span>
-                  <span className="text-[10px] font-bold text-cyan-400/90 mt-0.5">{skillProfile.xp} XP</span>
+            {/* 中央 Hero 主視覺舞台：活體全息夥伴與頻譜光環 */}
+            <div className="flex-1 flex flex-col items-center justify-center py-2 relative min-h-[210px]">
+              {companionSpeech && (
+                <div className="mb-1.5 px-3 py-1.5 rounded-2xl bg-gray-900/95 border border-cyan-400/70 text-[11px] font-bold text-cyan-100 max-w-[92%] text-center shadow-[0_0_20px_rgba(34,211,238,0.35)] animate-in fade-in zoom-in-95 duration-150">
+                  {companionSpeech}
                 </div>
+              )}
+
+              {(() => {
+                const heroForgeLv = Math.max(
+                  playerData.itemLevels?.[equippedVFX?.id] || 0,
+                  playerData.itemLevels?.[equippedSkin?.id] || 0
+                );
+                return (
+                  <div className="relative flex items-center justify-center w-48 h-48">
+                    <div className="absolute inset-0 pointer-events-none">
+                      <AudioVisualizer
+                        variant="ring"
+                        barCount={24}
+                        active={bgmEnabled}
+                        color={activeSetTheme ? '#f472b6' : '#22d3ee'}
+                        accentColor={heroForgeLv >= 3 ? '#fde047' : '#a855f7'}
+                        className="w-full h-full pointer-events-none"
+                      />
+                    </div>
+                    <div className={`absolute inset-4 rounded-full border border-dashed pointer-events-none ${activeSetTheme ? activeSetTheme.ring1 : 'border-cyan-500/40'}`} style={{ animation: 'ring-spin-right 22s linear infinite' }} />
+                    <div className={`absolute inset-7 rounded-full border-2 border-dotted pointer-events-none ${activeSetTheme ? activeSetTheme.ring2 : 'border-emerald-400/35'}`} style={{ animation: 'ring-spin-left 15s linear infinite' }} />
+                    <button
+                      type="button"
+                      onClick={handleCompanionTap}
+                      title="點擊互動觸發特效與夥伴語音"
+                      className={`relative z-10 w-32 h-32 rounded-full bg-gradient-to-br from-cyan-950/90 via-gray-900 to-blue-950/90 border-2 ${
+                        heroForgeLv >= 5 ? 'border-amber-300 shadow-[0_0_38px_rgba(251,191,36,0.55)] holo-foil' : (activeSetTheme ? activeSetTheme.border : 'border-cyan-500/60 shadow-[0_0_35px_rgba(6,182,212,0.3)]')
+                      } flex flex-col items-center justify-center text-center p-2 active:scale-90 transition-transform cursor-pointer`}
+                    >
+                      <div className="relative flex items-center justify-center">
+                        <span className="text-4xl leading-none drop-shadow-[0_0_12px_rgba(255,255,255,0.45)] animate-[float-idle_2.6s_ease-in-out_infinite]">
+                          {equippedSkin?.emoji || skillProfile.currentRank.badge}
+                        </span>
+                        {equippedVFX?.extra && (
+                          <span className="absolute -right-5 -top-1 text-base drop-shadow-[0_0_8px_rgba(255,255,255,0.65)]">
+                            {equippedVFX.extra}
+                          </span>
+                        )}
+                      </div>
+                      {heroForgeLv > 0 && (
+                        <span className="text-[10px] font-black text-amber-300 tracking-wider leading-none mt-1">
+                          {'★'.repeat(heroForgeLv)}
+                        </span>
+                      )}
+                      <span className="text-[10px] font-black text-cyan-200 leading-tight mt-1 truncate max-w-[100px]">
+                        {skillProfile.currentRank.title}
+                      </span>
+                      <span className="text-[9px] font-bold text-cyan-400/90">{skillProfile.xp} XP</span>
+                    </button>
+                  </div>
+                );
+              })()}
+              <div className="text-[9px] text-cyan-500/80 font-bold tracking-wider -mt-1">
+                ✦ 點擊核心互動試斬・啟動夥伴語音 ✦
               </div>
 
               {/* XP Progress + Stat Micro Chips */}
-              <div className="w-full max-w-[260px] flex flex-col items-center gap-2 mt-2">
+              <div className="w-full max-w-[280px] flex flex-col items-center gap-2 mt-2">
                 <div className="w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
                   <div className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-500" style={{ width: `${skillProfile.rankProgressPct}%` }} />
                 </div>
@@ -2651,6 +3221,11 @@ export default function App() {
                   <span className="px-2 py-0.5 rounded bg-gray-900/90 border border-cyan-800/60 text-cyan-300">
                     📘 累計 {playerData.vocabKills || 0} 題
                   </span>
+                  {(playerData.doubleGoldCharges || 0) > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-amber-950/90 border border-amber-400 text-amber-200 animate-pulse shadow-[0_0_10px_rgba(251,191,36,0.4)]">
+                      ⚡ 雙倍護符 ×{playerData.doubleGoldCharges}
+                    </span>
+                  )}
                   {(playerData.bestAvgSpeed || 0) > 0 && (
                     <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-700/60 text-amber-300">⚡ {playerData.bestAvgSpeed.toFixed(1)}s</span>
                   )}
@@ -2686,9 +3261,13 @@ export default function App() {
                     {vocabHintEnabled && <span className="text-cyan-400">• 💡提示</span>}
                   </div>
                   {nemesisPendingCount > 0 && (
-                    <span className="text-[10px] text-rose-400 font-bold mt-0.5">
-                      🔴 目前有 {nemesisPendingCount} 題宿敵潛伏於題庫中
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowWantedBoard(true)}
+                      className="text-[10px] text-rose-300 hover:text-rose-200 font-black mt-0.5 text-left underline"
+                    >
+                      🔴 目前有 {nemesisPendingCount} 題宿敵潛伏（點擊查看通緝令單挑！）
+                    </button>
                   )}
                 </div>
                 <button
@@ -2849,8 +3428,9 @@ export default function App() {
                 {categoryItems.map((item, i) => {
                   const isOwned = ownedIdSet.has(item.id);
                   const isEquipped = playerData.equipped?.[itemType] === item.id;
+                  const itemLevel = playerData.itemLevels?.[item.id] || 0;
                   const setLabel = SET_BONUSES[item.set]?.name?.replace(' (3/3)', '');
-                  const isRareFoil = item.rarity === 'UR' || item.rarity === 'SSR';
+                  const isRareFoil = item.rarity === 'UR' || item.rarity === 'SSR' || itemLevel >= 5;
 
                   if (!isOwned) return (
                     <div key={item.id || i} className="p-4 rounded-xl border-2 border-gray-800 bg-gray-900/50 flex justify-between items-center opacity-60 select-none">
@@ -2865,28 +3445,47 @@ export default function App() {
                   return (
                     <TiltCard
                       key={item.id || i}
-                      enabled={item.rarity !== 'N'}
+                      enabled={item.rarity !== 'N' || itemLevel > 0}
                       onClick={() => saveGame({ ...playerData, equipped: { ...playerData.equipped, [itemType]: item.id } })}
-                      className={`p-4 rounded-xl border-2 flex flex-col gap-2 cursor-pointer transition-colors ${isRareFoil ? 'holo-foil' : ''} ${isEquipped ? 'border-cyan-400 bg-cyan-950/30 shadow-[0_0_15px_rgba(6,182,212,0.25)]' : 'border-gray-700 bg-gray-800 hover:border-gray-500'}`}
+                      className={`p-4 rounded-xl border-2 flex flex-col gap-2 cursor-pointer transition-colors ${isRareFoil ? 'holo-foil' : ''} ${
+                        itemLevel >= 5
+                          ? 'border-amber-300 bg-gradient-to-br from-rose-950/60 via-gray-900 to-cyan-950/60 shadow-[0_0_22px_rgba(251,191,36,0.4)]'
+                          : isEquipped
+                            ? 'border-cyan-400 bg-cyan-950/30 shadow-[0_0_15px_rgba(6,182,212,0.25)]'
+                            : 'border-gray-700 bg-gray-800 hover:border-gray-500'
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           <span className={`text-[10px] px-1.5 py-0.5 rounded font-black shrink-0 ${getRarityConfig(item.rarity).badge}`}>{item.rarity}</span>
                           <span className={`font-bold truncate ${getRarityConfig(item.rarity).color}`}>{item.item}</span>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setForgeTargetItem(item); }}
+                            className="px-2 py-1 rounded-lg bg-fuchsia-950/90 hover:bg-fuchsia-800 border border-fuchsia-400/70 text-fuchsia-200 text-[10px] font-black flex items-center gap-0.5 active:scale-95 transition-transform"
+                          >
+                            <Hammer size={11} /> 鍛造
+                          </button>
                           {itemType === 'vfx' && (
                             <button
                               type="button"
                               onClick={(e) => handleTestVfx(item, e)}
-                              className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-500/90 to-rose-500/90 hover:brightness-110 text-black text-[11px] font-black active:scale-95 transition-transform shadow-sm"
+                              className="px-2 py-1 rounded-lg bg-gradient-to-r from-amber-500/90 to-rose-500/90 hover:brightness-110 text-black text-[10px] font-black active:scale-95 transition-transform shadow-sm"
                             >
                               ⚔️ 試斬
                             </button>
                           )}
-                          {isEquipped && <CheckCircle2 className="text-cyan-400 shrink-0" />}
+                          {isEquipped && <CheckCircle2 className="text-cyan-400 shrink-0" size={18} />}
                         </div>
                       </div>
+                      {itemLevel > 0 && (
+                        <div className="text-[11px] font-black text-amber-300 flex items-center gap-1.5">
+                          <span>{'★'.repeat(itemLevel)}{'☆'.repeat(5 - itemLevel)}</span>
+                          <span className="text-[10px] text-amber-200/80">賞金 +{itemLevel * 5}%</span>
+                        </div>
+                      )}
                       {setLabel && (
                         <div className="text-[10px] text-cyan-300/90 font-bold">
                           🧩 套裝：{setLabel}
@@ -2933,7 +3532,61 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-6 pb-4">
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col gap-6 pb-4">
+
+                {/* 🎨 全域介面主題切換 */}
+                <div className="bg-gray-900/80 border border-cyan-800/50 rounded-2xl p-3.5 space-y-2.5 shrink-0">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="text-cyan-300 flex items-center gap-1.5">
+                      <Palette size={14} /> 全域介面主題（霓虹 Skins）
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectUiTheme('auto')}
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-black border ${
+                        (playerData.uiTheme || 'auto') === 'auto'
+                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                          : 'bg-gray-950 border-gray-700 text-gray-400'
+                      }`}
+                    >
+                      自動跟隨套裝
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {UI_THEMES.map((theme) => {
+                      const unlocked = isThemeUnlocked(theme, playerData);
+                      const isActive = playerData.uiTheme === theme.id;
+                      return (
+                        <button
+                          key={theme.id}
+                          type="button"
+                          disabled={!unlocked}
+                          onClick={() => handleSelectUiTheme(theme.id)}
+                          className={`p-2.5 rounded-xl border-2 text-left transition-all flex flex-col gap-1 ${
+                            isActive
+                              ? 'border-white bg-gray-800 shadow-[0_0_16px_rgba(255,255,255,0.25)]'
+                              : unlocked
+                                ? 'border-gray-700 bg-gray-950/90 hover:border-gray-500 active:scale-95'
+                                : 'border-gray-800 bg-gray-950/50 opacity-55 cursor-not-allowed'
+                          }`}
+                        >
+                          <div className={`h-2 w-full rounded-full bg-gradient-to-r ${theme.previewGrad}`} />
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-black text-white truncate">{theme.name}</span>
+                            {isActive ? (
+                              <CheckCircle2 size={13} className="text-cyan-300 shrink-0" />
+                            ) : !unlocked ? (
+                              <Lock size={12} className="text-gray-500 shrink-0" />
+                            ) : null}
+                          </div>
+                          <span className="text-[9px] text-gray-400 leading-tight break-words">
+                            {unlocked ? `✅ ${theme.badge}` : `🔒 ${theme.unlockHint}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 {/* 圖鑑里程碑進度與領獎 */}
                 <div className="bg-gray-900/80 border border-amber-800/40 rounded-2xl p-3.5 flex flex-col gap-3">
@@ -3046,7 +3699,22 @@ export default function App() {
 
         {/* --- 日語能力樹＆圖鑑 --- */}
         {screen === 'codex' && (
-          <CodexScreen playerData={playerData} onBack={() => setScreen('menu')} hideBack={true} />
+          <CodexScreen
+            playerData={playerData}
+            onBack={() => setScreen('menu')}
+            hideBack={true}
+            onShareCard={(prof) => {
+              setShareCardPayload({
+                mode: 'profile',
+                playerName: playerData.nickname || (account?.key ? `駭客-${account.key.slice(-4)}` : '本機駭客'),
+                rankInfo: prof,
+                playerData,
+                purificationRate,
+                themeKey: resolvedShareThemeKey
+              });
+            }}
+            onOpenLeaderboard={handleOpenLeaderboard}
+          />
         )}
 
         {/* --- 戰鬥畫面 --- */}
@@ -3227,6 +3895,13 @@ export default function App() {
                          return (remaining / totalQ) * 100;
                        })()
                      : (isHitNow || killedMonster ? 0 : 100);
+                   const armorMax = combatUI.type === 'reading'
+                     ? Math.max(1, (combatUI.data.questions?.length || 1) - 1)
+                     : (waveState.currentWave === 3 && combatUI.type !== 'potion' ? 1 : 0);
+                   const armorCurrent = combatUI.type === 'reading'
+                     ? Math.max(0, armorMax - combatUI.readingStep)
+                     : (armorMax > 0 ? (killedMonster ? 0 : 1) : 0);
+                   const isBroken = armorMax > 0 && armorCurrent === 0;
                    return (
                      <CyberMonster
                        type={combatUI.type}
@@ -3242,6 +3917,9 @@ export default function App() {
                        damageNumbers={damageNumbers}
                        vfxOverlay={renderVFX()}
                        compact={isLongQuestion}
+                       armorMax={armorMax}
+                       armorCurrent={armorCurrent}
+                       isBroken={isBroken}
                      />
                    );
                  })()}
@@ -3317,7 +3995,7 @@ export default function App() {
                            <button
                              key={i}
                              disabled={isElim}
-                             onClick={() => handleVocabClick(opt)}
+                             onClick={(e) => handleVocabClick(opt, e)}
                              className={`min-w-0 break-words touch-pan-y select-none border-2 p-4 sm:p-5 rounded-xl transition-all font-bold ${
                                isElim
                                  ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
@@ -3325,6 +4003,72 @@ export default function App() {
                              } ${combatUI.data.vocabMode === 'meaning' ? 'text-base sm:text-lg text-left' : 'text-xl text-center'}`}
                            >
                              <RubyText text={opt} showRuby={currentLv === 0 && vocabHintEnabled} />
+                           </button>
+                         );
+                       })}
+                     </div>
+                   </div>
+                 )}
+                 {combatUI.type === 'listening' && (
+                   <div className="w-full min-w-0 flex flex-col gap-3 animate-in slide-in-from-bottom-4">
+                     <div className="w-full min-w-0 bg-gradient-to-br from-emerald-950/65 via-gray-900 to-cyan-950/75 border-2 border-emerald-500/70 rounded-2xl p-3.5 sm:p-4 flex flex-col items-center gap-2.5 shadow-[0_0_25px_rgba(16,185,129,0.28)]">
+                       <div className="flex items-center gap-1.5 text-[11px] font-black font-cyber tracking-widest text-emerald-300">
+                         <Radio size={14} className="animate-pulse" />
+                         SONAR INTERCEPT // 聲波攔截解碼
+                       </div>
+                       <div className="w-full bg-gray-950/80 border border-emerald-700/40 rounded-xl px-3 py-2">
+                         <AudioVisualizer variant="bars" barCount={16} active={true} color="#34d399" accentColor="#22d3ee" className="w-full h-11 pointer-events-none" />
+                       </div>
+                       <div className="text-xs font-bold text-cyan-200 text-center">
+                         {combatUI.data.listeningMode === 'meaning' ? '🎧 聆聽日語訊號，選出正確中文意思' : '🎧 聆聽日語訊號，選出正確漢字／寫法'}
+                       </div>
+                       {combatUI.data.showListeningKana && (
+                         <div className="px-3 py-1 rounded-full bg-amber-950/80 border border-amber-500/60 text-amber-200 text-sm font-black">
+                           假名輔助：{combatUI.data.answers?.[0] || stripRuby(combatUI.data.ch)}
+                         </div>
+                       )}
+                       <div className="flex flex-wrap items-center justify-center gap-2 w-full">
+                         <button
+                           type="button"
+                           onClick={() => { sfx.playSonarPing(); tts.speak(combatUI.data.ch, 1.0); }}
+                           className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-black flex items-center gap-1.5 active:scale-95 transition-transform shadow-md"
+                         >
+                           <Volume2 size={14} /> 重播日語訊號 (1.0x)
+                         </button>
+                         <button
+                           type="button"
+                           onClick={() => tts.speak(combatUI.data.ch, 0.7)}
+                           className="px-3 py-2 rounded-xl bg-cyan-900/90 hover:bg-cyan-800 border border-cyan-500/60 text-cyan-200 text-xs font-black active:scale-95 transition-transform"
+                         >
+                           🐢 慢速解碼 (0.7x)
+                         </button>
+                         <button
+                           type="button"
+                           onClick={() => setCombatUI(prev => ({
+                             ...prev,
+                             data: { ...prev.data, showListeningKana: !prev.data?.showListeningKana }
+                           }))}
+                           className="px-3 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-600 text-gray-200 text-xs font-bold flex items-center gap-1 active:scale-95 transition-transform"
+                         >
+                           <Eye size={13} /> {combatUI.data.showListeningKana ? '隱藏假名' : '顯示假名輔助'}
+                         </button>
+                       </div>
+                     </div>
+                     <div className={`grid gap-2.5 ${combatUI.data.listeningMode === 'meaning' ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                       {(combatUI.data.options || []).map((opt, i) => {
+                         const isElim = eliminatedOptions.includes(i);
+                         return (
+                           <button
+                             key={i}
+                             disabled={isElim}
+                             onClick={(e) => handleListeningClick(opt, e)}
+                             className={`min-w-0 break-words touch-pan-y select-none border-2 p-4 rounded-xl transition-all font-bold ${
+                               isElim
+                                 ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
+                                 : 'bg-gray-800 border-emerald-900/70 hover:border-emerald-400 active:bg-emerald-900 active:scale-95'
+                             } ${combatUI.data.listeningMode === 'meaning' ? 'text-base text-left' : 'text-lg sm:text-xl text-center'}`}
+                           >
+                             <RubyText text={opt} showRuby={false} />
                            </button>
                          );
                        })}
@@ -3422,7 +4166,7 @@ export default function App() {
                            <button
                              key={idx}
                              disabled={isElim}
-                             onClick={() => handleMcqClick(idx)}
+                             onClick={(e) => handleMcqClick(idx, e)}
                              className={`w-full min-w-0 break-words touch-pan-y select-none border-2 p-3.5 sm:p-4 rounded-xl text-left transition-all font-bold leading-loose ${
                                isElim
                                  ? 'bg-gray-950/60 border-gray-800 text-gray-600 line-through opacity-35 cursor-not-allowed'
@@ -3447,8 +4191,8 @@ export default function App() {
                        )}
                      </div>
                      <div className="flex gap-4 mt-4">
-                       <button disabled={eliminatedOptions.includes(0)} onClick={() => handlePotionClick(0)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(0) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-red-900/40 border-red-500/50 active:bg-red-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[0]} showRuby={false} /></span></button>
-                       <button disabled={eliminatedOptions.includes(1)} onClick={() => handlePotionClick(1)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(1) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-blue-900/40 border-blue-500/50 active:bg-blue-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[1]} showRuby={false} /></span></button>
+                       <button disabled={eliminatedOptions.includes(0)} onClick={(e) => handlePotionClick(0, e)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(0) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-red-900/40 border-red-500/50 active:bg-red-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[0]} showRuby={false} /></span></button>
+                       <button disabled={eliminatedOptions.includes(1)} onClick={(e) => handlePotionClick(1, e)} className={`flex-1 min-w-0 touch-pan-y select-none border-2 p-6 sm:p-8 rounded-2xl flex flex-col items-center justify-center gap-2 transition-transform ${eliminatedOptions.includes(1) ? 'bg-gray-950 border-gray-800 text-gray-600 line-through opacity-35' : 'bg-blue-900/40 border-blue-500/50 active:bg-blue-800/60 active:scale-90'}`}><span className="text-xl sm:text-2xl font-bold text-center break-all"><RubyText text={combatUI.data.options[1]} showRuby={false} /></span></button>
                      </div>
                    </div>
                  )}
@@ -3531,7 +4275,7 @@ export default function App() {
                              <button
                                key={i}
                                disabled={isElim}
-                               onClick={() => handleReadingClick(i)}
+                               onClick={(e) => handleReadingClick(i, e)}
                                className={`w-full min-w-0 break-words touch-pan-y select-none p-3.5 sm:p-4 rounded-xl border-2 text-left transition-transform font-bold leading-loose ${
                                  isElim
                                    ? 'border-gray-800 bg-gray-950/60 text-gray-600 line-through opacity-35 cursor-not-allowed'
@@ -3954,15 +4698,24 @@ export default function App() {
         {/* --- 錯誤日誌 --- */}
         {screen === 'records' && (
           <div className="flex-1 min-h-0 p-4 flex flex-col h-full">
-            <div className="flex items-center justify-between mb-6 gap-2 shrink-0">
+            <div className="flex items-center justify-between mb-6 gap-2 shrink-0 flex-wrap">
               <h2 className="text-orange-400 font-black text-2xl flex items-center gap-2"><Database /> 錯誤日誌</h2>
-              <button
-                onClick={() => startWaveRun('mistakes')}
-                disabled={(playerData.mistakes || []).length === 0}
-                className="bg-orange-600 hover:bg-orange-500 disabled:bg-gray-800 disabled:text-gray-600 text-white px-4 py-2 rounded-xl font-black text-sm flex items-center gap-1.5 shadow-lg active:scale-95 transition-transform"
-              >
-                <Flame size={16} /> 錯題特訓 ({(playerData.mistakes || []).length})
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowWantedBoard(true)}
+                  className="bg-rose-950 hover:bg-rose-900 border border-rose-500/80 text-rose-200 px-3 py-2 rounded-xl font-black text-xs flex items-center gap-1 shadow-md active:scale-95 transition-transform"
+                >
+                  <Swords size={14} /> 🔴 通緝令
+                </button>
+                <button
+                  onClick={() => startWaveRun('mistakes')}
+                  disabled={(playerData.mistakes || []).length === 0}
+                  className="bg-orange-600 hover:bg-orange-500 disabled:bg-gray-800 disabled:text-gray-600 text-white px-3 py-2 rounded-xl font-black text-xs flex items-center gap-1 shadow-lg active:scale-95 transition-transform"
+                >
+                  <Flame size={14} /> 錯題特訓 ({(playerData.mistakes || []).length})
+                </button>
+              </div>
             </div>
             <div className="overflow-y-auto flex-1 min-h-0 gap-4 flex flex-col pb-4">
               {(playerData.mistakes || []).length === 0 ? <div className="text-gray-500 text-center mt-10 font-bold">完美通關，尚無錯誤紀錄</div> : null}

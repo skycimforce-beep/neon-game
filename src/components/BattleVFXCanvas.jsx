@@ -33,6 +33,7 @@ export const BattleVFXCanvas = forwardRef(function BattleVFXCanvas({ ambientThem
   const slashesRef = useRef([]);
   const ringsRef = useRef([]);
   const boltsRef = useRef([]);
+  const beamsRef = useRef([]);
   const ambientRef = useRef([]);
   const themeRef = useRef(ambientTheme);
 
@@ -50,23 +51,24 @@ export const BattleVFXCanvas = forwardRef(function BattleVFXCanvas({ ambientThem
   };
 
   useImperativeHandle(ref, () => ({
-    triggerAttack({ style = 'default', isCrit = false, isFever = false, isGolden = false, x = 0.5, y = 0.28 } = {}) {
+    triggerAttack({ style = 'default', isCrit = false, isFever = false, isGolden = false, x = 0.5, y = 0.28, forgeLevel = 0 } = {}) {
       const { w, h } = getSize();
       const cx = w * x;
       const cy = h * y;
       const pal = isGolden
         ? { primary: '#fbbf24', secondary: '#fef08a', accent: '#ffffff', shape: 'spark' }
         : (STYLE_PALETTES[style] || STYLE_PALETTES.default);
+      const safeForge = Math.max(0, Math.min(5, forgeLevel || 0));
 
       // 1. Slash ribbon(s)
       const baseAngle = -Math.PI / 5 + (Math.random() - 0.5) * 0.35;
       slashesRef.current.push({
         cx, cy,
         angle: baseAngle,
-        length: (isCrit || isFever ? 1.15 : 0.85) * Math.min(w, 340),
-        width: isCrit || isFever ? 12 : 7,
-        color: pal.primary,
-        glow: pal.secondary,
+        length: (isCrit || isFever ? 1.15 : 0.85) * Math.min(w, 340) * (1 + safeForge * 0.05),
+        width: (isCrit || isFever ? 12 : 7) + safeForge * 1.1,
+        color: safeForge >= 5 ? '#fde047' : pal.primary,
+        glow: safeForge >= 3 ? '#f472b6' : pal.secondary,
         life: 1,
         decay: 0.045
       });
@@ -135,14 +137,18 @@ export const BattleVFXCanvas = forwardRef(function BattleVFXCanvas({ ambientThem
       }
 
       // 4. Directional sparks + enemy shatter polygons
-      const count = isCrit || isFever ? 42 : 24;
+      const count = (isCrit || isFever ? 42 : 24) + safeForge * 4;
       for (let i = 0; i < count; i++) {
         const angle = Math.random() * Math.PI * 2;
         const speed = (isCrit || isFever ? 3.5 : 2.2) + Math.random() * 7.5;
         const isShard = i % 4 === 0;
         const isPetal = pal.shape === 'petal' && i % 2 === 0;
         const isBubble = pal.shape === 'bubble' && i % 2 === 0;
-        const color = i % 3 === 0 ? pal.accent : (i % 2 === 0 ? pal.primary : pal.secondary);
+        const color = safeForge >= 5 && i % 4 === 0
+          ? '#fde047'
+          : safeForge >= 3 && i % 5 === 0
+            ? '#f472b6'
+            : (i % 3 === 0 ? pal.accent : (i % 2 === 0 ? pal.primary : pal.secondary));
         particlesRef.current.push({
           x: cx + (Math.random() - 0.5) * 26,
           y: cy + (Math.random() - 0.5) * 26,
@@ -383,6 +389,97 @@ export const BattleVFXCanvas = forwardRef(function BattleVFXCanvas({ ambientThem
           cx, cy
         });
       }
+    },
+
+    triggerBeam({ fromX = 0.5, fromY = 0.74, toX = 0.5, toY = 0.25, style = 'default', isCrit = false, isGolden = false, isBreak = false, forgeLevel = 0 } = {}) {
+      const { w, h } = getSize();
+      const x1 = w * Math.max(0.08, Math.min(0.92, fromX));
+      const y1 = h * Math.max(0.15, Math.min(0.92, fromY));
+      const x2 = w * toX;
+      const y2 = h * toY;
+      const pal = isGolden || isBreak
+        ? { primary: '#fbbf24', secondary: '#f43f5e', accent: '#ffffff' }
+        : (STYLE_PALETTES[style] || STYLE_PALETTES.default);
+      const safeForge = Math.max(0, Math.min(5, forgeLevel || 0));
+
+      beamsRef.current.push({
+        x1, y1, x2, y2,
+        color: pal.primary,
+        glow: safeForge >= 3 ? '#f472b6' : pal.secondary,
+        width: (isCrit || isBreak ? 10 : 6) + safeForge * 1.1,
+        life: 1,
+        decay: isCrit || isBreak ? 0.048 : 0.062
+      });
+
+      // Muzzle sparks at tapped button origin
+      for (let i = 0; i < (isCrit ? 12 : 7); i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 1.6 + Math.random() * 4.2;
+        particlesRef.current.push({
+          x: x1, y: y1,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          size: 2 + Math.random() * 2.5,
+          color: i % 2 === 0 ? '#ffffff' : pal.primary,
+          shape: 'spark',
+          rot: 0, vrot: 0, gravity: 0.04, drag: 0.92,
+          life: 1, decay: 0.055
+        });
+      }
+
+      // Impact sparks at monster core
+      for (let i = 0; i < (isCrit ? 14 : 8); i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 2.4 + Math.random() * 5.2;
+        particlesRef.current.push({
+          x: x2, y: y2,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          size: 2.5 + Math.random() * 3,
+          color: i % 3 === 0 ? '#ffffff' : (safeForge >= 3 && i % 2 === 0 ? '#fde047' : pal.primary),
+          shape: i % 3 === 0 ? 'shard' : 'spark',
+          rot: Math.random() * Math.PI, vrot: 0.22, gravity: 0.1, drag: 0.94,
+          life: 1, decay: 0.04
+        });
+      }
+    },
+
+    triggerArmorBreak({ x = 0.5, y = 0.25, isFullBreak = false } = {}) {
+      const { w, h } = getSize();
+      const cx = w * x;
+      const cy = h * y;
+      ringsRef.current.push({
+        cx, cy, r: 12, maxR: isFullBreak ? 175 : 105,
+        color: isFullBreak ? '#f43f5e' : '#fbbf24',
+        lineWidth: isFullBreak ? 6.5 : 4,
+        life: 1, decay: 0.03
+      });
+      if (isFullBreak) {
+        ringsRef.current.push({
+          cx, cy, r: 24, maxR: 135,
+          color: '#fde047', lineWidth: 4.5, life: 1, decay: 0.024
+        });
+      }
+      const shardCount = isFullBreak ? 42 : 20;
+      for (let i = 0; i < shardCount; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = (isFullBreak ? 3.5 : 2.2) + Math.random() * (isFullBreak ? 9.5 : 5.5);
+        particlesRef.current.push({
+          x: cx + (Math.random() - 0.5) * 28,
+          y: cy + (Math.random() - 0.5) * 20,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 1.2,
+          size: 4 + Math.random() * 5.5,
+          color: i % 3 === 0 ? '#fde047' : (i % 2 === 0 ? '#fb7185' : '#22d3ee'),
+          shape: 'shard',
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 0.35,
+          gravity: 0.2,
+          drag: 0.96,
+          life: 1,
+          decay: isFullBreak ? 0.015 : 0.024
+        });
+      }
     }
   }));
 
@@ -584,6 +681,59 @@ export const BattleVFXCanvas = forwardRef(function BattleVFXCanvas({ ambientThem
         ctx.quadraticCurveTo(0, wNow, -halfLen, 0);
         ctx.closePath();
         ctx.fill();
+        ctx.restore();
+      }
+
+      // 3.5 Laser beams from tapped answer option to monster core
+      const beams = beamsRef.current;
+      for (let i = beams.length - 1; i >= 0; i--) {
+        const bm = beams[i];
+        bm.life -= bm.decay;
+        if (bm.life <= 0) {
+          beams.splice(i, 1);
+          continue;
+        }
+        const progress = 1 - bm.life;
+        const reach = Math.min(1, progress * 3.8);
+        const ex = bm.x1 + (bm.x2 - bm.x1) * reach;
+        const ey = bm.y1 + (bm.y2 - bm.y1) * reach;
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = Math.max(0, bm.life);
+        ctx.shadowBlur = 24;
+        ctx.shadowColor = bm.glow;
+
+        // Outer neon beam
+        ctx.strokeStyle = bm.color;
+        ctx.lineWidth = Math.max(1.5, bm.width * 1.45 * bm.life);
+        ctx.beginPath();
+        ctx.moveTo(bm.x1, bm.y1);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        // White hot core beam
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(0.8, bm.width * 0.5 * bm.life);
+        ctx.beginPath();
+        ctx.moveTo(bm.x1, bm.y1);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        // Electric crackle wrap along beam
+        const steps = 6;
+        ctx.strokeStyle = bm.glow;
+        ctx.lineWidth = 1.6 * bm.life;
+        ctx.beginPath();
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          const bx = bm.x1 + (ex - bm.x1) * t;
+          const by = bm.y1 + (ey - bm.y1) * t;
+          const jit = s === 0 || s === steps ? 0 : (Math.random() - 0.5) * 18 * bm.life;
+          if (s === 0) ctx.moveTo(bx, by);
+          else ctx.lineTo(bx + jit, by + jit * 0.4);
+        }
+        ctx.stroke();
         ctx.restore();
       }
 

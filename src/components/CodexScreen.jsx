@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Brain, BookOpen, Award, Zap, Swords, Search, Volume2, Layers } from 'lucide-react';
+import { Brain, BookOpen, Award, Zap, Swords, Search, Volume2, Layers, Share2, Trophy } from 'lucide-react';
 import { RubyText } from './RubyText';
 import { SkillRadarChart } from './SkillRadarChart';
 import { tts } from '../utils/tts';
 import { computeSkillProfile, getAllCodexEntries, getMasteryStage, stripRuby } from '../utils/learningProgress';
 import { HIDDEN_ACHIEVEMENTS } from '../data/achievements';
 
-export const CodexScreen = ({ playerData, onBack, hideBack = false }) => {
+export const CodexScreen = ({ playerData, onBack, hideBack = false, onShareCard, onOpenLeaderboard }) => {
   const [activeTab, setActiveTab] = useState('skills');
   const [stageFilter, setStageFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -54,14 +54,37 @@ export const CodexScreen = ({ playerData, onBack, hideBack = false }) => {
 
   return (
     <div className="flex-1 min-h-0 p-4 flex flex-col h-full bg-gray-950">
-      <div className="flex items-center justify-between mb-3 shrink-0">
-        <h2 className="text-emerald-400 font-black text-2xl flex items-center gap-2">
-          <Brain /> 日語能力樹＆圖鑑
+      <div className="flex items-center justify-between mb-2 shrink-0 gap-2">
+        <h2 className="text-emerald-400 font-black text-xl sm:text-2xl flex items-center gap-2 truncate">
+          <Brain className="shrink-0" /> 日語能力樹＆圖鑑
         </h2>
-        <span className="text-xs font-black bg-cyan-950 text-cyan-300 border border-cyan-700/60 px-2.5 py-1 rounded-full">
+        <span className="text-[11px] font-black bg-cyan-950 text-cyan-300 border border-cyan-700/60 px-2.5 py-1 rounded-full shrink-0">
           {profile.currentRank.badge} {profile.currentRank.title}
         </span>
       </div>
+
+      {(onShareCard || onOpenLeaderboard) && (
+        <div className="flex gap-2 mb-2.5 shrink-0">
+          {onShareCard && (
+            <button
+              type="button"
+              onClick={() => onShareCard(profile)}
+              className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-900/90 to-blue-900/90 border border-cyan-400/70 text-cyan-100 text-xs font-black flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+            >
+              <Share2 size={13} /> 📸 產出戰績海報
+            </button>
+          )}
+          {onOpenLeaderboard && (
+            <button
+              type="button"
+              onClick={onOpenLeaderboard}
+              className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-amber-950/90 to-orange-950/90 border border-amber-400/70 text-amber-200 text-xs font-black flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+            >
+              <Trophy size={13} /> 🏆 駭客排行
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Sub Tabs */}
       <div className="flex gap-2 mb-3 shrink-0">

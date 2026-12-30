@@ -27,7 +27,10 @@ export const CyberMonster = ({
   isHealed = false,
   damageNumbers = [],
   vfxOverlay = null,
-  compact = false
+  compact = false,
+  armorMax = 0,
+  armorCurrent = 0,
+  isBroken = false
 }) => {
   const baseMeta = MONSTER_LABELS[type] || MONSTER_LABELS.vocab;
   const meta = isGolden
@@ -53,11 +56,13 @@ export const CyberMonster = ({
       {/* Enemy Nameplate & HP Bar */}
       <div
         className={`w-full ${compact ? 'mb-1 px-2 py-1' : 'mb-1.5 px-2.5 py-1.5'} rounded-lg backdrop-blur-sm z-10 shadow-md border transition-colors ${
-          isGolden
-            ? 'bg-amber-950/85 border-amber-400/80 shadow-[0_0_16px_rgba(251,191,36,0.4)]'
-            : isNemesis
-              ? 'bg-rose-950/85 border-rose-500/80'
-              : 'bg-gray-900/85 border-cyan-900/60'
+          isBroken
+            ? 'bg-rose-950/90 border-amber-400 shadow-[0_0_18px_rgba(244,63,94,0.55)]'
+            : isGolden
+              ? 'bg-amber-950/85 border-amber-400/80 shadow-[0_0_16px_rgba(251,191,36,0.4)]'
+              : isNemesis
+                ? 'bg-rose-950/85 border-rose-500/80'
+                : 'bg-gray-900/85 border-cyan-900/60'
         }`}
       >
         <div className="flex items-center justify-between text-[10px] font-black tracking-wider mb-1">
@@ -77,6 +82,28 @@ export const CyberMonster = ({
             style={{ width: `${clampedHp}%` }}
           />
         </div>
+        {armorMax > 0 && type !== 'potion' && !isGolden && (
+          <div className="flex items-center justify-between mt-1 text-[9px] font-black font-cyber">
+            {isBroken ? (
+              <span className="text-amber-300 animate-pulse tracking-wider">💥 ARMOR BROKEN // 弱點全開</span>
+            ) : (
+              <span className="text-amber-300/90 flex items-center gap-1">
+                <span>SHIELD</span>
+                {Array.from({ length: armorMax }).map((_, i) => (
+                  <span
+                    key={i}
+                    className={i < armorCurrent ? 'text-cyan-300 drop-shadow-[0_0_6px_cyan]' : 'text-gray-700'}
+                  >
+                    {i < armorCurrent ? '◆' : '◇'}
+                  </span>
+                ))}
+              </span>
+            )}
+            <span className={isBroken ? 'text-rose-300' : 'text-cyan-300/80'}>
+              {isBroken ? 'BREAK!' : `${armorCurrent}/${armorMax}`}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Monster Stage */}

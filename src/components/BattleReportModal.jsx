@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Brain, Zap, Trophy, Coins, CheckCircle2, Swords, Flame, Sparkles, Crown, Award } from 'lucide-react';
+import { Brain, Zap, Trophy, Coins, CheckCircle2, Swords, Flame, Sparkles, Crown, Award, Share2 } from 'lucide-react';
 import { RubyText } from './RubyText';
 import { SkillRadarChart } from './SkillRadarChart';
 import { sfx } from '../utils/soundFX';
 
-export const BattleReportModal = ({ report, onClose }) => {
+export const BattleReportModal = ({ report, onClose, onShareCard }) => {
   const [displayGold, setDisplayGold] = useState(0);
 
   const accuracy = report && report.totalAnswered > 0
@@ -255,10 +255,19 @@ export const BattleReportModal = ({ report, onClose }) => {
           </div>
         </div>
 
-        <div className="p-3.5 sm:p-4 border-t border-gray-800 bg-gray-950 shrink-0">
+        <div className="p-3.5 sm:p-4 border-t border-gray-800 bg-gray-950 shrink-0 space-y-2">
+          {onShareCard && (
+            <button
+              type="button"
+              onClick={() => onShareCard(report)}
+              className="w-full bg-gradient-to-r from-amber-500/90 via-yellow-400/90 to-rose-500/90 hover:brightness-110 text-black font-black text-sm py-2.5 rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
+            >
+              <Share2 size={16} /> 📸 產出賽博戰績海報
+            </button>
+          )}
           <button
             onClick={onClose}
-            className="w-full bg-gradient-to-r from-cyan-700 to-blue-700 hover:from-cyan-600 hover:to-blue-600 text-white font-black text-base py-3.5 rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform shadow-[0_0_20px_rgba(6,182,212,0.3)]"
+            className="w-full bg-gradient-to-r from-cyan-700 to-blue-700 hover:from-cyan-600 hover:to-blue-600 text-white font-black text-base py-3 rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform shadow-[0_0_20px_rgba(6,182,212,0.3)]"
           >
             <CheckCircle2 size={20} /> 確認戰報並返回終端機
           </button>

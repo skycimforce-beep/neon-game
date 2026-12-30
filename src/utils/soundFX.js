@@ -554,6 +554,190 @@ class SoundFX {
     osc.stop(now + 0.07);
   }
 
+  // 選項直擊雷射光束音效
+  playLaserShot(isCrit = false) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(isCrit ? 1560 : 1200, now);
+    osc.frequency.exponentialRampToValueAtTime(isCrit ? 190 : 240, now + 0.14);
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(isCrit ? 2200 : 1600, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.14);
+    g.gain.setValueAtTime(isCrit ? 0.18 : 0.13, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  // Boss 護甲破防／全破爆發音
+  playArmorBreak(isFullBreak = false) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    this.playShatter();
+    const crack = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    crack.type = 'square';
+    crack.frequency.setValueAtTime(isFullBreak ? 620 : 480, now);
+    crack.frequency.exponentialRampToValueAtTime(isFullBreak ? 110 : 180, now + 0.18);
+    cg.gain.setValueAtTime(0.14, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    crack.connect(cg);
+    cg.connect(this.ctx.destination);
+    crack.start(now);
+    crack.stop(now + 0.22);
+
+    if (isFullBreak) {
+      const sub = this.ctx.createOscillator();
+      const sg = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(185, now);
+      sub.frequency.exponentialRampToValueAtTime(34, now + 0.52);
+      sg.gain.setValueAtTime(0.34, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+      sub.connect(sg);
+      sg.connect(this.ctx.destination);
+      sub.start(now);
+      sub.stop(now + 0.58);
+      [783.99, 1046.5, 1318.51].forEach((f, i) => {
+        const t = now + 0.06 + i * 0.045;
+        const o = this.ctx.createOscillator();
+        const og = this.ctx.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(f, t);
+        og.gain.setValueAtTime(0.12, t);
+        og.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+        o.connect(og);
+        og.connect(this.ctx.destination);
+        o.start(t);
+        o.stop(t + 0.37);
+      });
+    }
+  }
+
+  // 聽力攔截雷達聲納提示音
+  playSonarPing() {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    [0, 0.14].forEach((offset, idx) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(idx === 0 ? 1320 : 1760, now + offset);
+      g.gain.setValueAtTime(idx === 0 ? 0.14 : 0.07, now + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.28);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.3);
+    });
+  }
+
+  // 幸運輪盤刻度滴答音
+  playWheelTick(pitchFactor = 1) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(640 * pitchFactor, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.035);
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.045);
+  }
+
+  // 十連抽封條翻牌音
+  playCardFlip(isHigh = false) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(360, now);
+    osc.frequency.exponentialRampToValueAtTime(isHigh ? 1240 : 680, now + 0.12);
+    g.gain.setValueAtTime(0.13, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
+    if (isHigh) {
+      [880, 1174.66, 1567.98].forEach((f, i) => {
+        const t = now + 0.06 + i * 0.04;
+        const ch = this.ctx.createOscillator();
+        const cg = this.ctx.createGain();
+        ch.type = 'triangle';
+        ch.frequency.setValueAtTime(f, t);
+        cg.gain.setValueAtTime(0.12, t);
+        cg.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+        ch.connect(cg);
+        cg.connect(this.ctx.destination);
+        ch.start(t);
+        ch.stop(t + 0.44);
+      });
+    }
+  }
+
+  // 覺醒鍛造鐵砧共鳴音
+  playForgeImpact(level = 1) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    const metallic = this.ctx.createOscillator();
+    const mg = this.ctx.createGain();
+    metallic.type = 'square';
+    metallic.frequency.setValueAtTime(220 + level * 45, now);
+    metallic.frequency.exponentialRampToValueAtTime(95, now + 0.15);
+    mg.gain.setValueAtTime(0.16, now);
+    mg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    metallic.connect(mg);
+    mg.connect(this.ctx.destination);
+    metallic.start(now);
+    metallic.stop(now + 0.2);
+
+    const chord = [440, 554.37, 659.25, 880 + level * 60];
+    chord.forEach((f, i) => {
+      const t = now + 0.04 + i * 0.045;
+      const o = this.ctx.createOscillator();
+      const og = this.ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(f, t);
+      og.gain.setValueAtTime(0.13, t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
+      o.connect(og);
+      og.connect(this.ctx.destination);
+      o.start(t);
+      o.stop(t + 0.68);
+    });
+  }
+
+  // 宿敵處決 ELIMINATED 印章重擊音
+  playWantedStamp() {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    const thud = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(190, now);
+    thud.frequency.exponentialRampToValueAtTime(30, now + 0.34);
+    tg.gain.setValueAtTime(0.36, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    thud.connect(tg);
+    tg.connect(this.ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.4);
+    this.playShatter();
+  }
+
   // 手機微震動觸感回饋（不支援的環境靜默略過）
   haptic(pattern = 15) {
     try {

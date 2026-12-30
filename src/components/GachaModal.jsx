@@ -1,13 +1,37 @@
-import { useState } from 'react';
-import { Hexagon, Flame, Sparkles, Zap, Crown } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Hexagon, Flame, Sparkles, Zap, Crown, Lock } from 'lucide-react';
 import { SET_BONUSES } from '../data/gachaPool';
 import { TiltCard } from './TiltCard';
+import { sfx } from '../utils/soundFX';
 
-export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, closeGacha, skipGacha, onChargeTap }) => {
+export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, closeGacha, skipGacha, onChargeTap, onCardFlipReveal }) => {
   const [tapBoost, setTapBoost] = useState(0);
-  if (gachaState.status === 'idle') return null;
+  const [flippedMap, setFlippedMap] = useState({});
+  const [glitchingIdx, setGlitchingIdx] = useState(null);
+  const flipTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
+  }, []);
 
   const isMulti = gachaState.results.length > 1;
+  // Deterministic fake-purple glitch reversal indices (up to 2 SSR/UR cards)
+  const fakeoutSet = useMemo(() => {
+    const out = new Set();
+    if (!isMulti) return out;
+    gachaState.results.forEach((r, idx) => {
+      if ((r.rarity === 'SSR' || r.rarity === 'UR') && out.size < 2 && ((idx + (r.rarity === 'UR' ? 1 : 0)) % 2 === 0)) {
+        out.add(idx);
+      }
+    });
+    return out;
+  }, [gachaState.results, isMulti]);
+
+  if (gachaState.status === 'idle') return null;
+
+  const allFlipped = !isMulti || gachaState.results.every((_, i) => flippedMap[i]);
+  const sealedCount = isMulti ? gachaState.results.filter((_, i) => !flippedMap[i]).length : 0;
+
   const newCount = gachaState.results.filter(r => r.item?.type && !r.isDuplicate).length;
   const totalDupCores = gachaState.results.reduce((sum, r) => {
     if (!r.isDuplicate) return sum;
@@ -29,8 +53,48 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
         : 'from-transparent via-cyan-500/45 to-transparent';
 
   const handleClose = () => {
+    if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
     setTapBoost(0);
+    setFlippedMap({});
+    setGlitchingIdx(null);
     closeGacha();
+  };
+
+  const handleFlipCard = (idx, res) => {
+    if (flippedMap[idx] || glitchingIdx !== null) return;
+    const isHigh = res.rarity === 'UR' || res.rarity === 'SSR';
+    if (fakeoutSet.has(idx)) {
+      setGlitchingIdx(idx);
+      sfx.playUpgradeGlitch();
+      sfx.haptic([25, 20, 45]);
+      flipTimerRef.current = setTimeout(() => {
+        flipTimerRef.current = null;
+        setGlitchingIdx(null);
+        setFlippedMap((prev) => ({ ...prev, [idx]: true }));
+        sfx.playCardFlip(true);
+        if (onCardFlipReveal) onCardFlipReveal(res.rarity, true);
+      }, 420);
+      return;
+    }
+    setFlippedMap((prev) => ({ ...prev, [idx]: true }));
+    sfx.playCardFlip(isHigh);
+    if (isHigh) {
+      sfx.haptic(25);
+      if (onCardFlipReveal) onCardFlipReveal(res.rarity, false);
+    }
+  };
+
+  const handleRevealAll = () => {
+    if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
+    setGlitchingIdx(null);
+    const next = {};
+    gachaState.results.forEach((_, i) => { next[i] = true; });
+    setFlippedMap(next);
+    const top = gachaState.highestRarity;
+    sfx.playCardFlip(top === 'UR' || top === 'SSR');
+    if (onCardFlipReveal && (top === 'UR' || top === 'SSR')) {
+      onCardFlipReveal(top, false);
+    }
   };
 
   const handleCoreTap = () => {
@@ -170,8 +234,8 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
               </div>
             )}
 
-            {/* SSR/UR Spotlight Quote Cut-In Banner for multi-pulls */}
-            {isMulti && topSpotlight && (
+            {/* SSR/UR Spotlight Quote Cut-In Banner for multi-pulls (revealed after flip to avoid spoiling) */}
+            {isMulti && topSpotlight && allFlipped && (
               <div className={`mt-2 p-2.5 rounded-xl border-2 text-left flex items-center gap-2.5 holo-foil ${
                 topSpotlight.rarity === 'UR'
                   ? 'bg-gradient-to-r from-rose-950/90 via-purple-950/90 to-gray-900 border-rose-400 shadow-[0_0_24px_rgba(244,63,94,0.5)]'
@@ -194,7 +258,14 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
               </div>
             )}
 
-            {gachaState.results.some(r => r.item?.type) && (
+            {isMulti && !allFlipped && (
+              <div className="text-[11px] font-black text-cyan-200 bg-cyan-950/80 border border-cyan-500/60 px-3 py-1 rounded-full inline-flex items-center gap-1.5 mt-2 animate-pulse">
+                <Sparkles size={12} className="text-amber-300" />
+                尚有 {sealedCount} 枚全息封條待解封・點擊單張翻牌或一鍵全開！
+              </div>
+            )}
+
+            {gachaState.results.some(r => r.item?.type) && allFlipped && (
               <div className="flex items-center justify-center gap-2 mt-2 text-[11px] font-bold">
                 {newCount > 0 && (
                   <span className="bg-emerald-950/80 text-emerald-300 border border-emerald-600/60 px-2.5 py-0.5 rounded-full flex items-center gap-1">
@@ -213,6 +284,9 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
           {/* 抽卡結果卡牌清單 */}
           <div className={`relative z-10 w-full overflow-y-auto touch-pan-y max-h-[64vh] pt-3 px-2 pb-2 my-auto ${isMulti ? 'grid grid-cols-2 gap-2.5 items-stretch' : 'flex flex-col items-center justify-center'}`}>
             {gachaState.results.map((res, i) => {
+              const isFlipped = !isMulti || Boolean(flippedMap[i]);
+              const isGlitching = glitchingIdx === i;
+              const isFakeout = fakeoutSet.has(i);
               const cfg = getRarityConfig(res.rarity);
               const itemName = res.item.item || res.item;
               const dupCores = res.rarity === 'UR' ? 5 : (res.rarity === 'SSR' ? 3 : 1);
@@ -221,12 +295,38 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
               const displaySymbol = res.item?.emoji || res.item?.extra || res.item?.icon;
               const isFoil = res.rarity === 'UR' || res.rarity === 'SSR';
 
+              if (!isFlipped) {
+                const sealBorder = isGlitching
+                  ? 'border-amber-300 bg-gradient-to-br from-rose-950 via-purple-950 to-amber-900 shadow-[0_0_28px_rgba(251,191,36,0.9)] animate-glitch-reveal'
+                  : (isFakeout || res.rarity === 'R'
+                    ? 'border-purple-400/80 bg-gradient-to-br from-purple-950/90 via-gray-900 to-indigo-950/90 shadow-[0_0_16px_rgba(168,85,247,0.45)]'
+                    : (isFoil
+                      ? 'border-amber-400/80 bg-gradient-to-br from-amber-950/85 via-gray-900 to-rose-950/85 shadow-[0_0_18px_rgba(251,191,36,0.45)]'
+                      : 'border-cyan-500/70 bg-gradient-to-br from-cyan-950/85 via-gray-900 to-gray-950'));
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => handleFlipCard(i, res)}
+                    className={`min-h-[126px] border-2 rounded-xl p-3 flex flex-col items-center justify-center gap-1.5 text-center transition-transform active:scale-95 holo-foil ${sealBorder}`}
+                  >
+                    <Lock size={22} className={isGlitching ? 'text-amber-300' : (isFakeout || res.rarity === 'R' ? 'text-purple-300' : (isFoil ? 'text-amber-300' : 'text-cyan-300'))} />
+                    <div className="text-[10px] font-black font-cyber tracking-widest text-white/90">
+                      {isGlitching ? '⚡ 偽裝突破！昇格！' : '[SIGNAL SEALED]'}
+                    </div>
+                    <div className="text-[10px] text-cyan-200/80 font-bold">
+                      {isGlitching ? 'OVERRIDE!' : '點擊解封'}
+                    </div>
+                  </button>
+                );
+              }
+
               return (
                 <TiltCard
                   key={i}
                   enabled={res.rarity !== 'N'}
-                  className={`bg-gray-900 border-2 ${cfg.border} ${isFoil ? 'holo-foil' : ''} ${isMulti ? 'p-3 pt-7 shadow-lg' : `p-5 w-full max-w-sm ${cfg.shadow}`} rounded-xl flex flex-col justify-between items-center text-center relative`}
-                  style={{ animation: `card-pop ${0.28 + i * 0.075}s ease-out forwards` }}
+                  className={`bg-gray-900 border-2 ${cfg.border} ${isFoil ? 'holo-foil' : ''} ${isMulti ? 'p-3 pt-7 shadow-lg animate-card-flip' : `p-5 w-full max-w-sm ${cfg.shadow}`} rounded-xl flex flex-col justify-between items-center text-center relative`}
+                  style={!isMulti ? { animation: `card-pop 0.35s ease-out forwards` } : undefined}
                 >
                   {isVirtualNew && (
                     <span className="text-[10px] px-2 py-0.5 rounded-full font-black absolute top-2 left-2 bg-gradient-to-r from-emerald-500 to-cyan-400 text-black shadow-[0_0_8px_rgba(16,185,129,0.7)] animate-pulse z-10">
@@ -275,9 +375,19 @@ export const GachaModal = ({ gachaState, currentRarityConfig, getRarityConfig, c
             })}
           </div>
 
-          <button onClick={handleClose} className="relative z-10 bg-gradient-to-r from-cyan-700 to-blue-700 border-2 border-cyan-400 hover:from-cyan-600 hover:to-blue-600 text-white font-black text-lg py-3 px-8 rounded-full active:scale-95 transition-transform w-full max-w-sm mb-2 shrink-0 shadow-[0_0_20px_rgba(34,211,238,0.35)]">
-            確認入庫
-          </button>
+          {!allFlipped ? (
+            <button
+              type="button"
+              onClick={handleRevealAll}
+              className="relative z-10 bg-gradient-to-r from-amber-500 via-yellow-400 to-rose-500 text-black font-black text-lg py-3 px-8 rounded-full active:scale-95 transition-transform w-full max-w-sm mb-2 shrink-0 shadow-[0_0_24px_rgba(251,191,36,0.5)]"
+            >
+              ✨ 全部解封 ({sealedCount})
+            </button>
+          ) : (
+            <button onClick={handleClose} className="relative z-10 bg-gradient-to-r from-cyan-700 to-blue-700 border-2 border-cyan-400 hover:from-cyan-600 hover:to-blue-600 text-white font-black text-lg py-3 px-8 rounded-full active:scale-95 transition-transform w-full max-w-sm mb-2 shrink-0 shadow-[0_0_20px_rgba(34,211,238,0.35)]">
+              確認入庫
+            </button>
+          )}
         </div>
       )}
     </div>

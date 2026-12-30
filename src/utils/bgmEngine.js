@@ -14,6 +14,8 @@ class BGMEngine {
   constructor() {
     this.ctx = null;
     this.masterGain = null;
+    this.analyser = null;
+    this.freqData = null;
     this.noiseBuffer = null;
     this.enabled = false;
     this.isPlaying = false;
@@ -29,7 +31,12 @@ class BGMEngine {
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.24;
-      this.masterGain.connect(this.ctx.destination);
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 64;
+      this.analyser.smoothingTimeConstant = 0.78;
+      this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
+      this.masterGain.connect(this.analyser);
+      this.analyser.connect(this.ctx.destination);
 
       const sr = this.ctx.sampleRate;
       const len = Math.floor(sr * 0.15);
@@ -42,6 +49,21 @@ class BGMEngine {
       this.ctx.resume().catch(() => {});
     }
     return true;
+  }
+
+  getFrequencyBars(barCount = 12) {
+    const out = new Array(barCount).fill(0);
+    if (!this.isPlaying || !this.analyser || !this.freqData) return out;
+    try {
+      this.analyser.getByteFrequencyData(this.freqData);
+      const bins = this.freqData.length;
+      const usable = Math.max(barCount, Math.floor(bins * 0.85));
+      for (let i = 0; i < barCount; i++) {
+        const idx = Math.min(bins - 1, Math.floor((i / barCount) * usable));
+        out[i] = this.freqData[idx] / 255;
+      }
+    } catch { /* ignore analyser errors */ }
+    return out;
   }
 
   setEnabled(next) {
